@@ -1,0 +1,31 @@
+# Production: `docker compose up -d --build` on the droplet (see DEPLOY.md).
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    volumes:
+      - debatelens-data:/data          # database + all audio; survives rebuilds
+    environment:
+      ANNOT_RATERS_PER_CLIP: "2"
+      ANNOT_MAX_UPLOAD_MB: "2048"
+    mem_limit: 450m                    # 1 GB droplet shared with other projects
+    logging: &logs
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+  caddy:                               # HTTPS (automatic Let's Encrypt certificate)
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [app]
+    mem_limit: 100m
+    logging: *logs
+volumes:
+  debatelens-data:
+  caddy-data:
+  caddy-config:

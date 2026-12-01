@@ -30,6 +30,9 @@ class Settings:
     admin_token: str | None   # if set, admin/export endpoints need X-Admin-Token
     raters_per_clip: int = 2
     show_speaker_id: bool = False
+    auth_required: bool = False   # True in production: sign in with a personal access code
+    max_upload_mb: int = 2048
+    run_jobs_inline: bool = False  # tests: process recordings synchronously
 
 
 def settings_from_env() -> Settings:
@@ -40,4 +43,6 @@ def settings_from_env() -> Settings:
         admin_token=os.environ.get("ANNOT_ADMIN_TOKEN") or None,
         raters_per_clip=int(os.environ.get("ANNOT_RATERS_PER_CLIP", "2")),
         show_speaker_id=os.environ.get("ANNOT_SHOW_SPEAKER", "0") == "1",
+        auth_required=os.environ.get("ANNOT_AUTH", "1") != "0",
+        max_upload_mb=int(os.environ.get("ANNOT_MAX_UPLOAD_MB", "2048")),
     )

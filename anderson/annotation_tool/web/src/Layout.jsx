@@ -1,8 +1,13 @@
-import { getAnnotator, setAnnotator } from "./api.js";
+import { authRequired, displayName, getAnnotator, signOut } from "./api.js";
 import { navigate } from "./util.js";
 
 export function TopBar({ back, backLabel = "Home", right }) {
   const me = getAnnotator();
+  const out = async () => {
+    await signOut();
+    navigate("");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  };
   return (
     <header className="topbar">
       {back ? (
@@ -14,10 +19,8 @@ export function TopBar({ back, backLabel = "Home", right }) {
         {right}
         {me && (
           <span className="me">
-            {me} ·{" "}
-            <button className="linklike" onClick={() => { setAnnotator(""); navigate(""); window.dispatchEvent(new HashChangeEvent("hashchange")); }}>
-              Switch user
-            </button>
+            {displayName()} ·{" "}
+            <button className="linklike" onClick={out}>{authRequired() ? "Sign out" : "Switch user"}</button>
           </span>
         )}
       </div>

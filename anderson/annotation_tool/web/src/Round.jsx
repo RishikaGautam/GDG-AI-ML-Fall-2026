@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, getAnnotator } from "./api.js";
+import { api, getAnnotator, isAdmin } from "./api.js";
+import { clipsErrors } from "./ClipReview.jsx";
 import { TopBar } from "./Layout.jsx";
 import { roundStatus } from "./Rounds.jsx";
-import { fmt, fmtPrecise, isTypingTarget, parseTime } from "./util.js";
+import { fmt, fmtPrecise, isTypingTarget, navigate, parseTime } from "./util.js";
 
 // One color per speaker (white text on all of them, fine in light and dark).
 const COLORS = ["#2f6fdf", "#d9480f", "#2b8a3e", "#9c36b5", "#c2255c", "#0b7285", "#9a6b00", "#5f3dc4", "#4c6ef5"];
@@ -33,6 +34,7 @@ export default function Round({ roundId }) {
   const [rate, setRate] = useState(1);
   const [editingSpeakers, setEditingSpeakers] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [clipsNote, setClipsNote] = useState("");
   const [showHelp, setShowHelp] = useState(() => {
     try { return localStorage.getItem("annot.hideMarkHelp") !== "1"; } catch { return true; }
   });
@@ -204,14 +206,19 @@ export default function Round({ roundId }) {
 
   // ------------------------------------------------------------ actions
   async function finish() {
-    if (!window.confirm("Mark this round as done? You can reopen it later if you need to.")) return;
+    if (!window.confirm("Mark this round as done? We'll cut it into short clips for you to check next.")) return;
     audio()?.pause();
     stop();
     setBusy(true);
     try {
       await chain.current;
-      setR(await api.roundDone(roundId, me));
+      const out = await api.roundDone(roundId, me);
+      setR(out);
       setError("");
+      if (out.clips_error) clipsErrors[roundId] = out.clips_error;
+      else delete clipsErrors[roundId];
+      if (out.clips_made > 0) navigate(`round/${encodeURIComponent(roundId)}/clips`);
+      else setClipsNote(out.clips_error || "No clips could be cut from this round. Clips come from single-speaker sections at least 3 seconds long.");
     } catch (e) {
       setError(human(e.message));
     } finally {
@@ -289,7 +296,22 @@ export default function Round({ roundId }) {
         {r.status === "done" && !othersRound && (
           <div className="alert ok row-between">
             <span>This round is done. Thank you!</span>
-            <button className="btn" disabled={busy} onClick={reopen}>Reopen to make changes</button>
+            <span className="row">
+              <button className="btn" disabled={busy} onClick={reopen}>Reopen to make changes</button>
+              <a className="btn primary" href={`#/round/${encodeURIComponent(roundId)}/clips`}>Check the clips →</a>
+            </span>
+          </div>
+        )}
+        {r.status === "done" && othersRound && isAdmin() && (
+          <div className="alert info row-between">
+            <span>Admin: you can check this round's clips.</span>
+            <a className="btn" href={`#/round/${encodeURIComponent(roundId)}/clips`}>Check the clips →</a>
+          </div>
+        )}
+        {clipsNote && r.status === "done" && (
+          <div className="alert error">
+            {clipsNote} You can reopen the round to fix sections, or try cutting again on the{" "}
+            <a href={`#/round/${encodeURIComponent(roundId)}/clips`}>clips page</a>.
           </div>
         )}
         {error && <div className="alert error">{error}</div>}

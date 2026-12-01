@@ -93,7 +93,8 @@ def label_rows(conn: sqlite3.Connection) -> list[tuple[dict, list[str]]]:
     for r in latest_annotations(conn):
         by_clip.setdefault(r["clip_id"], []).append(dict(r))
     out = []
-    for (cid,) in conn.execute("SELECT clip_id FROM clips ORDER BY clip_id"):
+    for (cid,) in conn.execute("SELECT clip_id FROM clips WHERE qc_status = 'approved' "
+                               "ORDER BY clip_id"):
         out.append(aggregate_clip(cid, n_assigned.get(cid, 0), by_clip.get(cid, [])))
     return out
 

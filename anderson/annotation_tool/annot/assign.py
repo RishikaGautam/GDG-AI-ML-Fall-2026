@@ -47,7 +47,11 @@ def assign_all(conn: sqlite3.Connection, raters_per_clip: int = 2, seed: int = 0
         raise AssignmentError(
             f"need at least {raters_per_clip} active annotators, have {len(loads)}")
     rng = random.Random(seed)
-    clip_ids = [r[0] for r in conn.execute("SELECT clip_id FROM clips ORDER BY clip_id")]
+    marker = {r[0]: r[1] for r in conn.execute(
+        "SELECT c.clip_id, r.claimed_by FROM clips c JOIN rounds r ON r.round_id = c.debate_id "
+        "WHERE c.qc_status = 'approved'")}
+    clip_ids = [r[0] for r in conn.execute(
+        "SELECT clip_id FROM clips WHERE qc_status = 'approved' ORDER BY clip_id")]
     rng.shuffle(clip_ids)
     existing: dict[str, set] = {}
     for r in conn.execute("SELECT clip_id, annotator_id FROM assignments"):
@@ -60,8 +64,9 @@ def assign_all(conn: sqlite3.Connection, raters_per_clip: int = 2, seed: int = 0
         need = raters_per_clip - len(have)
         if need <= 0:
             continue
+        # The person who marked a round heard its context: use them only if nobody else is free.
         candidates = sorted((a for a in loads if a not in have),
-                            key=lambda a: (loads[a], tiebreak[a]))
+                            key=lambda a: (a == marker.get(cid), loads[a], tiebreak[a]))
         for a in candidates[:need]:
             new.setdefault(a, []).append(cid)
             loads[a] += 1

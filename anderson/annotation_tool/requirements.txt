@@ -4,3 +4,5 @@ pydantic>=2.5
 pytest
 httpx
 numpy
+python-multipart
+yt-dlp

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, downloadExport, getAdminToken, setAdminToken } from "./api.js";
+import { api, authRequired, currentUser, downloadExport, getAdminToken, isAdmin, setAdminToken } from "./api.js";
+import { TopBar } from "./Layout.jsx";
+import { PERMISSIONS, recordingStatus, shortUrl } from "./AddRecording.jsx";
 import { fmt } from "./util.js";
 
 function Section({ title, hint, children }) {
@@ -100,7 +102,7 @@ function ReviewRow({ item, onDone }) {
 export default function Admin() {
   const [token, setToken] = useState(getAdminToken());
   const [people, setPeople] = useState(null);
-  const [newIds, setNewIds] = useState("");
+  const [recs, setRecs] = useState(null);
   const [rounds, setRounds] = useState(null);
   const [roundsNote, setRoundsNote] = useState("");
   const [roundReport, setRoundReport] = useState(null);
@@ -128,48 +130,49 @@ export default function Admin() {
     }
   }, []);
 
+  const loadRecs = useCallback(async () => {
+    try { setRecs(await api.recordings()); } catch { /* shown by other sections */ }
+  }, []);
+
   const refresh = useCallback(async () => {
-    const list = await peopleA.run(() => api.listAnnotators());
-    if (list) { setPeople(list); loadRounds(list); }
+    const list = await peopleA.run(() => api.people());
+    if (list) { setPeople(list); loadRounds(); loadRecs(); }
     const c = await covA.run(() => api.coverage());
     if (c) setCoverage(c);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  const nameOf = (id) => people?.find((p) => p.annotator_id === id)?.name || id;
+
+  if (authRequired() && !isAdmin()) {
+    return (
+      <div className="app">
+        <TopBar back="home" />
+        <main className="page"><h1>Admin</h1><div className="empty">This page is for organisers only.</div></main>
+      </div>
+    );
+  }
+
   return (
     <div className="app">
-      <header className="topbar">
-        <a className="back" href="#/">← Home</a>
-        <span className="muted small">Admin</span>
-      </header>
+      <TopBar back="home" right={<span className="muted small">Admin</span>} />
       <main className="page wide admin">
         <h1>Admin</h1>
 
-        <Section title="Admin key" hint="Only needed if the server was started with an admin key. Saved in this browser.">
-          <div className="row">
-            <input type="password" value={token} placeholder="Admin key" onChange={(e) => setToken(e.target.value)} />
-            <button className="btn" onClick={() => { setAdminToken(token.trim()); keyA.setState({ ok: "Saved" }); refresh(); }}>Save</button>
-          </div>
-          <Msg state={keyA.state} />
-        </Section>
+        <PeopleSection people={people} setPeople={setPeople} loadState={peopleA.state} />
 
-        <Section title="People" hint="IDs people type to sign in. Letters, numbers, - or _ only.">
-          {people && (
-            <div className="tags">
-              {people.length === 0 && <span className="muted">Nobody yet.</span>}
-              {people.map((p) => <span key={p.annotator_id} className={`tag ${p.active ? "" : "off"}`}>{p.annotator_id}</span>)}
+        <Section title="Recordings" hint="Everything added with “Add a recording”. Recordings waiting for permission aren't downloaded until you set one of the cleared options.">
+          <div><button className="btn small" onClick={loadRecs}>Refresh</button></div>
+          {recs && recs.length === 0 && <p className="muted small">Nothing added yet. <a href="#/add">Add a recording</a></p>}
+          {recs && recs.length > 0 && (
+            <div className="tablewrap">
+              <table>
+                <thead><tr><th>Recording</th><th>Added by</th><th>Permission</th><th>Status</th></tr></thead>
+                <tbody>{recs.map((r) => <RecordingRow key={r.id} r={r} nameOf={nameOf} onDone={loadRecs} />)}</tbody>
+              </table>
             </div>
           )}
-          <div className="row">
-            <input value={newIds} placeholder="e.g. A04 A05" onChange={(e) => setNewIds(e.target.value)} />
-            <button className="btn primary" disabled={peopleA.busy || !newIds.trim()} onClick={async () => {
-              const ids = newIds.split(/[\s,]+/).filter(Boolean);
-              const list = await peopleA.run(() => api.addAnnotators(ids), `Added ${ids.length}`);
-              if (list) { setPeople(list); setNewIds(""); loadRounds(list); }
-            }}>Add</button>
-          </div>
-          <Msg state={peopleA.state} />
         </Section>
 
         <Section title="Rounds" hint="Full debate recordings for “Mark who's speaking”. Upload rounds.csv (round_id, source_id, title, audio_path, side_a, side_b).">
@@ -179,7 +182,7 @@ export default function Admin() {
               e.target.value = "";
               if (!f) return;
               const r = await roundsA.run(async () => api.importRounds(await readFile(f)));
-              if (r) { setRoundReport(r); loadRounds(people); }
+              if (r) { setRoundReport(r); loadRounds(); }
             }} />
             <span className="btn">Upload rounds.csv</span>
           </label>
@@ -203,7 +206,7 @@ export default function Admin() {
                 <thead><tr><th>Round</th><th>Length</th><th>Status</th><th>Who</th><th>Marked</th><th /></tr></thead>
                 <tbody>
                   {rounds.map((r) => (
-                    <RoundRow key={r.round_id} r={r} onDone={() => loadRounds(people)} />
+                    <RoundRow key={r.round_id} r={r} nameOf={nameOf} onDone={loadRounds} />
                   ))}
                 </tbody>
               </table>
@@ -266,7 +269,7 @@ export default function Admin() {
                   <thead><tr><th>Person</th><th>Given</th><th>Done</th><th>Skipped</th><th>Left</th></tr></thead>
                   <tbody>
                     {coverage.per_annotator.map((p) => (
-                      <tr key={p.annotator_id}><td>{p.annotator_id}</td><td>{p.assigned}</td><td>{p.complete}</td><td>{p.skipped}</td><td>{p.pending}</td></tr>
+                      <tr key={p.annotator_id}><td>{nameOf(p.annotator_id)}</td><td>{p.assigned}</td><td>{p.complete}</td><td>{p.skipped}</td><td>{p.pending}</td></tr>
                     ))}
                   </tbody>
                 </table>
@@ -300,8 +303,25 @@ export default function Admin() {
             <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/assignment_status.csv", "assignment_status.csv"))}>Who has what (assignment_status.csv)</button>
             <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/speaker_segments.csv", "speaker_segments.csv"))}>Speaker sections (speaker_segments.csv)</button>
           </div>
+          <div className="row">
+            <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/sources.csv", "sources.csv"))}>Recordings &amp; permissions (sources.csv)</button>
+            <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/debates.csv", "debates.csv"))}>Teams &amp; results (debates.csv)</button>
+          </div>
           <Msg state={dlA.state} />
         </Section>
+
+        {!authRequired() && (
+          <details className="more advanced">
+            <summary>Advanced</summary>
+            <Section title="Admin key" hint="Only needed if the server was started with an admin key. Saved in this browser.">
+              <div className="row">
+                <input type="password" value={token} placeholder="Admin key" onChange={(e) => setToken(e.target.value)} />
+                <button className="btn" onClick={() => { setAdminToken(token.trim()); keyA.setState({ ok: "Saved" }); refresh(); }}>Save</button>
+              </div>
+              <Msg state={keyA.state} />
+            </Section>
+          </details>
+        )}
       </main>
     </div>
   );
@@ -311,25 +331,186 @@ function Stat({ n, label }) {
   return <div className="stat"><div className="n">{n}</div><div className="label">{label}</div></div>;
 }
 
-function RoundRow({ r, onDone }) {
+function RoundRow({ r, nameOf, onDone }) {
   const a = useAction();
   const pct = r.duration_sec ? Math.round((100 * r.marked_sec) / r.duration_sec) : 0;
   const status = { open: "Not started", in_progress: "In progress", done: "Done" }[r.status] || r.status;
   return (
     <tr>
-      <td>{r.title} <span className="muted small mono">{r.round_id}</span></td>
+      <td><a href={`#/round/${encodeURIComponent(r.round_id)}`}>{r.title}</a> <span className="muted small mono">{r.round_id}</span>
+        {r.status === "done" && <div><a className="small" href={`#/round/${encodeURIComponent(r.round_id)}/clips`}>Check clips</a></div>}</td>
       <td>{fmt(r.duration_sec)}</td>
       <td>{status}</td>
-      <td>{r.claimed_by || "—"}</td>
+      <td>{r.claimed_by ? nameOf(r.claimed_by) : "—"}</td>
       <td>{pct}% · {r.n_segments} sections</td>
       <td>
         {r.claimed_by && (
           <button className="btn small" disabled={a.busy} onClick={async () => {
-            if (!window.confirm(`Release ${r.title}? ${r.claimed_by} will lose ownership and anyone can pick it up. Marked sections are kept.`)) return;
+            if (!window.confirm(`Release ${r.title}? ${nameOf(r.claimed_by)} will lose ownership and anyone can pick it up. Marked sections are kept.`)) return;
             if (await a.run(() => api.releaseRound(r.round_id))) onDone();
           }}>Release</button>
         )}
         {a.state?.error && <div className="err-text small">{a.state.error}</div>}
+      </td>
+    </tr>
+  );
+}
+
+// ------------------------------------------------------------------ people
+
+function CodeBox({ person, code, onClose }) {
+  const link = `${window.location.origin}${window.location.pathname}#/login?code=${encodeURIComponent(code)}`;
+  const [copied, setCopied] = useState("");
+  const copy = async (text, what) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(what);
+    } catch {
+      window.prompt("Copy this:", text);
+    }
+  };
+  return (
+    <div className="code-box" role="status">
+      <div className="row-between">
+        <b>Access code for {person}</b>
+        <button className="linklike small" onClick={onClose}>Done</button>
+      </div>
+      <div className="code">{code}</div>
+      <div className="row">
+        <button className="btn primary" onClick={() => copy(code, "code")}>{copied === "code" ? "Copied ✓" : "Copy code"}</button>
+        <button className="btn" onClick={() => copy(link, "link")}>{copied === "link" ? "Copied ✓" : "Copy sign-in link"}</button>
+      </div>
+      <p className="small">This is shown only once. Send it to them privately (a direct message, not a group chat).</p>
+    </div>
+  );
+}
+
+function PeopleSection({ people, setPeople, loadState }) {
+  const [name, setName] = useState("");
+  const [role, setRole] = useState("rater");
+  const [shown, setShown] = useState(null); // {person, code}
+  const a = useAction();
+  const me = currentUser()?.annotator_id;
+
+  const reload = async () => { const l = await api.people(); setPeople(l); };
+
+  async function add(e) {
+    e.preventDefault();
+    const n = name.trim();
+    if (!n) return;
+    const r = await a.run(() => api.addPerson(n, role));
+    if (r) {
+      setShown({ person: r.name, code: r.code });
+      setName("");
+      setRole("rater");
+      reload().catch(() => {});
+    }
+  }
+
+  return (
+    <Section title="People" hint="Everyone who can sign in. Each person gets their own access code.">
+      <Msg state={loadState?.error ? loadState : null} />
+      {shown && <CodeBox person={shown.person} code={shown.code} onClose={() => setShown(null)} />}
+      <form className="row" onSubmit={add}>
+        <input value={name} maxLength={80} placeholder="Name, e.g. Rae Kim" aria-label="Name" onChange={(e) => setName(e.target.value)} />
+        <select value={role} aria-label="Role" className="auto" onChange={(e) => setRole(e.target.value)}>
+          <option value="rater">Teammate</option>
+          <option value="admin">Organiser (admin)</option>
+        </select>
+        <button className="btn primary" disabled={a.busy || !name.trim()}>Add person</button>
+      </form>
+      <Msg state={a.state} />
+      {people && people.length === 0 && <p className="muted small">Nobody yet.</p>}
+      {people && people.length > 0 && (
+        <div className="tablewrap">
+          <table>
+            <thead><tr><th>Name</th><th>ID</th><th>Role</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {people.map((p) => (
+                <PersonRow key={p.annotator_id} p={p} isMe={p.annotator_id === me} setPeople={setPeople}
+                           onCode={(code) => setShown({ person: p.name || p.annotator_id, code })} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function PersonRow({ p, isMe, setPeople, onCode }) {
+  const a = useAction();
+  const label = p.name || p.annotator_id;
+  return (
+    <tr className={p.active ? "" : "inactive"}>
+      <td>{label}{isMe && <span className="muted small"> (you)</span>}</td>
+      <td className="mono">{p.annotator_id}</td>
+      <td>{p.role === "admin" ? "Organiser" : "Teammate"}</td>
+      <td>{p.active ? (p.has_code ? "Active" : "Active · no code yet") : "Deactivated"}</td>
+      <td>
+        <div className="row tight wrap">
+          <button className="btn small" disabled={a.busy} onClick={async () => {
+            if (!window.confirm(isMe
+              ? "Make a new code for yourself? Your old code stops working and you'll be signed out — copy the new code before leaving this page."
+              : `Make a new code for ${label}? Their old code stops working and they'll be signed out.`)) return;
+            const r = await a.run(() => api.resetCode(p.annotator_id));
+            if (r) onCode(r.code);
+          }}>New code</button>
+          <button className="btn small" disabled={a.busy || isMe} onClick={async () => {
+            const to = p.role === "admin" ? "rater" : "admin";
+            const r = await a.run(() => api.setRole(p.annotator_id, to));
+            if (r) setPeople(r);
+          }}>{p.role === "admin" ? "Make teammate" : "Make organiser"}</button>
+          <button className={`btn small ${p.active ? "danger-text" : ""}`} disabled={a.busy || isMe} onClick={async () => {
+            if (p.active && !window.confirm(`Deactivate ${label}? They'll be signed out and can't sign in until reactivated.`)) return;
+            const r = await a.run(() => api.setActive(p.annotator_id, !p.active));
+            if (r) setPeople(r);
+          }}>{p.active ? "Deactivate" : "Reactivate"}</button>
+        </div>
+        {a.state?.error && <div className="err-text small">{a.state.error}</div>}
+      </td>
+    </tr>
+  );
+}
+
+// ------------------------------------------------------------------ recordings
+
+function RecordingRow({ r, nameOf, onDone }) {
+  const a = useAction();
+  const [perm, setPerm] = useState("");
+  const [notes, setNotes] = useState("");
+  const st = recordingStatus(r);
+  const permLabel = PERMISSIONS.find((p) => p.value === r.license_permission)?.label || r.license_permission;
+  return (
+    <tr>
+      <td>
+        <div>{r.round_id && r.status === "ready" ? <a href={`#/round/${encodeURIComponent(r.round_id)}`}>{r.title}</a> : r.title}</div>
+        <div className="muted small">{r.method === "upload" ? "Uploaded file" : <a href={r.source_url} target="_blank" rel="noreferrer">{shortUrl(r.source_url)}</a>}</div>
+      </td>
+      <td>{r.created_by ? nameOf(r.created_by) : "—"}</td>
+      <td>
+        {r.status === "needs_permission" ? (
+          <div className="stack tight">
+            <select value={perm} onChange={(e) => setPerm(e.target.value)} aria-label="Permission">
+              <option value="">Set permission…</option>
+              {PERMISSIONS.filter((p) => p.value !== "permission_pending").map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+            {perm && (
+              <>
+                <input className="small-input wide" value={notes} placeholder="Where's the permission? (optional)" onChange={(e) => setNotes(e.target.value)} />
+                <button className="btn small primary" disabled={a.busy} onClick={async () => {
+                  const res = await a.run(() => api.setPermission(r.id, perm, notes.trim()));
+                  if (res) onDone();
+                }}>Save and start download</button>
+              </>
+            )}
+          </div>
+        ) : permLabel}
+        {a.state?.error && <div className="err-text small">{a.state.error}</div>}
+      </td>
+      <td>
+        <span className={`pill ${st.tone}`}>{st.text}</span>
+        {r.status === "failed" && r.error && <div className="err-text small">{r.error}</div>}
       </td>
     </tr>
   );

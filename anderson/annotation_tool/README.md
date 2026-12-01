@@ -11,6 +11,18 @@ rounds (../pipeline/ingest.py) → Mark who's speaking → speaker_segments.csv 
 ```
 See [../pipeline/](../pipeline/) for getting recordings in.
 
+**Hosting:** the site is meant to run on the team droplet. See [DEPLOY.md](DEPLOY.md).
+Teammates only need a browser and their access code.
+
+Flow on the site:
+1. **Add a recording:** paste a link or upload a file. The server downloads and converts it.
+2. **Mark who's speaking:** mark speaker turns on the full round, then press "I'm done". The
+   server cuts 3–5 s clips at pauses.
+3. **Check the clips:** the person who marked the round keeps or throws out each clip. Kept
+   clips go to raters automatically. The marker isn't given their own round's clips while
+   other raters are free.
+4. **Rate clips:** blind ratings, each clip from ≥2 people.
+
 ## Layout
 | Path | What |
 |---|---|
@@ -20,16 +32,20 @@ See [../pipeline/](../pipeline/) for getting recordings in.
 | `annot/rounds.py` | Speaker-turn marking on full rounds (claim, speakers, sections, export) |
 | `annot/aggregate.py` | Soft labels (primary 2/3, secondary 1/3), mean strength, flags, CSV export |
 | `annot/db.py` | SQLite schema; DB triggers make annotation rows immutable (revisions = new version) |
+| `annot/auth.py` | Access codes, sessions, per-request identity and admin checks |
+| `annot/recordings.py` | People admin, Add-a-recording jobs, auto clip cutting and review |
+| `annot/media.py`, `annot/clipper.py` | Download/convert audio; cut clips at pauses (shared with `../pipeline/`) |
 | `annot/cli.py` | Admin CLI (import / assign / export) without the UI |
 | `web/` | React + Vite UI: annotate page and admin page |
 | `scripts/make_fixture.py` | Synthetic test WAVs and `clips.csv` |
 | `scripts/to_model_table.py` | `labels.csv` + `clips.csv` → tyler's `path,actor,intended,p_*` table |
 
-## Run (localhost / LAN)
+## Run locally (development)
 ```bash
 cd anderson/annotation_tool
 pip install -r requirements.txt
 python scripts/make_fixture.py --out data --n 20 --rounds 2   # fake data; skip once real data exists
+export ANNOT_AUTH=0                # no access codes locally; the server defaults to codes ON
 python -m annot.cli add-annotators A01 A02 A03 A04 A05
 python -m annot.cli import data/clips.csv
 python -m annot.cli assign
@@ -42,6 +58,7 @@ For frontend development, run `cd web && npm run dev`. It proxies `/api` to :800
 Env vars:
 - `ANNOT_DB`: default `annotations.db`
 - `ANNOT_DATA_DIR`: default `data/`. Each `audio_path` is resolved relative to it.
+- `ANNOT_AUTH`: default `1` (access codes required). Set `0` only for local development.
 - `ANNOT_ADMIN_TOKEN`: set this for anything beyond your own machine. Admin and export calls
   then need the `X-Admin-Token` header.
 - `ANNOT_RATERS_PER_CLIP`: default 2.

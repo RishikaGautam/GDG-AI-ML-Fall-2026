@@ -102,6 +102,54 @@ CREATE TABLE IF NOT EXISTS segments (
     CHECK ((kind = 'speaker') = (speaker_id IS NOT NULL))
 );
 
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash   TEXT PRIMARY KEY,
+    annotator_id TEXT NOT NULL REFERENCES annotators(annotator_id),
+    created_at   TEXT NOT NULL,
+    expires_at   TEXT NOT NULL
+);
+
+-- Spec sources.csv / debates.csv, filled by the "Add a recording" form.
+CREATE TABLE IF NOT EXISTS sources (
+    source_id          TEXT PRIMARY KEY,
+    source_url         TEXT,
+    title              TEXT NOT NULL,
+    debate_type        TEXT,
+    recording_date     TEXT,
+    license_permission TEXT NOT NULL,
+    access_notes       TEXT,
+    tournament         TEXT,
+    round_name         TEXT,
+    submitted_by       TEXT,
+    created_at         TEXT NOT NULL
+);
+
+-- Outcomes live only here; no annotator-facing endpoint reads this table.
+CREATE TABLE IF NOT EXISTS debates (
+    debate_id          TEXT PRIMARY KEY,
+    source_id          TEXT NOT NULL REFERENCES sources(source_id),
+    side_a             TEXT,
+    side_b             TEXT,
+    outcome_type       TEXT NOT NULL DEFAULT 'unknown',
+    winner_side        TEXT,
+    result_value       TEXT,
+    result_source_url  TEXT,
+    outcome_confidence TEXT NOT NULL DEFAULT 'unknown'
+);
+
+CREATE TABLE IF NOT EXISTS recordings (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id   TEXT NOT NULL REFERENCES sources(source_id),
+    debate_id   TEXT NOT NULL REFERENCES debates(debate_id),
+    method      TEXT NOT NULL CHECK (method IN ('url', 'upload')),
+    status      TEXT NOT NULL CHECK (status IN ('needs_permission', 'queued', 'downloading',
+                                                'converting', 'ready', 'failed')),
+    error       TEXT,
+    created_by  TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_seg_round ON segments(round_id, start_sec);
 CREATE INDEX IF NOT EXISTS idx_assign_queue ON assignments(annotator_id, status, queue_pos);
 CREATE INDEX IF NOT EXISTS idx_ann_clip ON annotations(clip_id, annotator_id, version);
@@ -130,11 +178,26 @@ def connect(path: Path | str) -> sqlite3.Connection:
     return conn
 
 
+# Columns added after the first release; ALTERed into older databases.
+MIGRATIONS = [
+    ("annotators", "display_name", "TEXT"),
+    ("annotators", "role", "TEXT NOT NULL DEFAULT 'rater'"),
+    ("annotators", "code_hash", "TEXT"),
+    ("clips", "qc_reason", "TEXT"),
+]
+
+
 def init_db(path: Path | str) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = connect(path)
     try:
         conn.executescript(SCHEMA)
+        for table, col, decl in MIGRATIONS:
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if col not in cols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_code ON annotators(code_hash) "
+                     "WHERE code_hash IS NOT NULL")
         conn.commit()
     finally:
         conn.close()

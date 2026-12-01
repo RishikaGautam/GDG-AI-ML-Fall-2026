@@ -1,0 +1,193 @@
+"""Hosted mode: access-code sign-in, Add-a-recording form, auto clip cutting + review."""
+import pytest
+from fastapi.testclient import TestClient
+
+from annot import auth
+from annot.app import create_app
+from annot.config import Settings
+from annot.db import connect
+from conftest import make_wav
+
+
+@pytest.fixture
+def hosted(tmp_path, data_dir):
+    s = Settings(db_path=tmp_path / "t.db", data_dir=data_dir, admin_token=None,
+                 auth_required=True, run_jobs_inline=True)
+    app = create_app(s)
+    conn = connect(s.db_path)
+    codes = {name: auth.add_person(conn, name, role)
+             for name, role in [("Admin", "admin"), ("Rae", "rater"), ("Sam", "rater"), ("Kai", "rater")]}
+    conn.close()
+
+    def client_for(name=None):
+        c = TestClient(app)
+        if name:
+            r = c.post("/api/login", json={"code": codes[name][1]})
+            assert r.status_code == 200, r.text
+        return c
+    return client_for, codes, s
+
+
+def test_code_login_and_session(hosted):
+    client_for, codes, _ = hosted
+    anon = client_for()
+    assert anon.get("/api/me").json() == {"auth_required": True, "user": None}
+    assert anon.get("/api/progress?annotator_id=A02").status_code == 401
+    assert anon.post("/api/login", json={"code": "wrong-code-xx-10"}).status_code == 401
+    rae = client_for("Rae")
+    me = rae.get("/api/me").json()["user"]
+    assert me["name"] == "Rae" and me["role"] == "rater"
+    # codes are case/whitespace-insensitive
+    assert anon.post("/api/login", json={"code": "  " + codes["Sam"][1].upper()}).status_code == 200
+    rae.post("/api/logout")
+    assert rae.get("/api/progress?annotator_id=A02").status_code == 401
+
+
+def test_cannot_act_as_someone_else(hosted):
+    client_for, codes, _ = hosted
+    rae = client_for("Rae")
+    rae_id, sam_id = codes["Rae"][0], codes["Sam"][0]
+    assert rae.get(f"/api/progress?annotator_id={rae_id}").status_code == 200
+    assert rae.get(f"/api/progress?annotator_id={sam_id}").status_code == 403
+    r = rae.post("/api/assignments/skip", json={"annotator_id": sam_id, "clip_id": "x"})
+    assert r.status_code == 403
+
+
+def test_admin_only_routes(hosted):
+    client_for, _, _ = hosted
+    assert client_for("Rae").get("/api/admin/people").status_code == 403
+    assert client_for("Rae").get("/api/export/labels.csv").status_code == 403
+    people = client_for("Admin").get("/api/admin/people").json()
+    assert {p["name"] for p in people} == {"Admin", "Rae", "Sam", "Kai"}
+    assert all("code_hash" not in p for p in people)
+
+
+def test_add_person_reset_and_deactivate(hosted):
+    client_for, codes, _ = hosted
+    adm = client_for("Admin")
+    new = adm.post("/api/admin/people", json={"name": "Lee"}).json()
+    assert new["annotator_id"] == "A05" and new["code"].count("-") == 3
+    lee = TestClient(adm.app)
+    assert lee.post("/api/login", json={"code": new["code"]}).status_code == 200
+    code2 = adm.post("/api/admin/people/A05/reset-code").json()["code"]
+    assert lee.get("/api/progress?annotator_id=A05").status_code == 401  # old session dropped
+    assert lee.post("/api/login", json={"code": new["code"]}).status_code == 401
+    assert lee.post("/api/login", json={"code": code2}).status_code == 200
+    adm.post("/api/admin/people/A05/active", json={"active": False})
+    assert lee.get("/api/progress?annotator_id=A05").status_code == 401
+
+
+def test_login_rate_limit(hosted):
+    client_for, _, _ = hosted
+    c = client_for()
+    for _ in range(auth.MAX_FAILURES):
+        c.post("/api/login", json={"code": "nope"})
+    assert c.post("/api/login", json={"code": "nope"}).status_code == 429
+
+
+def add_upload(c, data_dir, permission="granted", **extra):
+    wav = make_wav(data_dir / "upload_src.wav", seconds=60)
+    form = {"title": "Practice", "license_permission": permission, "side_a": "Aff", "side_b": "Neg",
+            **extra}
+    with open(wav, "rb") as f:
+        return c.post("/api/recordings", data=form, files={"file": ("round.wav", f, "audio/wav")})
+
+
+def test_upload_recording_becomes_round(hosted, data_dir):
+    client_for, _, _ = hosted
+    rae = client_for("Rae")
+    r = add_upload(rae, data_dir)
+    assert r.status_code == 201, r.text
+    rec = rae.get("/api/recordings").json()[0]
+    assert rec["status"] == "ready" and rec["round_id"] == "D001"
+    rounds = rae.get(f"/api/rounds?annotator_id=A02").json()
+    assert rounds[0]["round_id"] == "D001" and rounds[0]["duration_sec"] == pytest.approx(60, abs=0.1)
+    # outcomes are never exposed to annotator endpoints
+    detail = rae.get("/api/rounds/D001?annotator_id=A02").json()
+    assert "winner_side" not in detail
+
+
+def test_recording_validation_and_permission_gate(hosted, data_dir):
+    client_for, _, _ = hosted
+    rae, adm = client_for("Rae"), client_for("Admin")
+    assert rae.post("/api/recordings", data={"title": "x", "license_permission": "granted"}).status_code == 422
+    assert rae.post("/api/recordings", data={"title": "x", "license_permission": "granted",
+                                             "source_url": "ftp://x"}).status_code == 422
+    assert add_upload(rae, data_dir, outcome_type="unknown", winner_side="Aff").status_code == 422
+    assert add_upload(rae, data_dir, outcome_type="official_judge_decision",
+                      winner_side="Someone").status_code == 422
+    r = add_upload(rae, data_dir, permission="permission_pending")
+    assert r.json()["status"] == "needs_permission"
+    assert rae.get("/api/rounds?annotator_id=A02").json() == []
+    adm.post(f"/api/admin/recordings/{r.json()['id']}/permission",
+             json={"license_permission": "granted", "access_notes": "email 3 Dec"})
+    assert rae.get("/api/recordings").json()[0]["status"] == "ready"
+    debates = adm.get("/api/export/debates.csv").text
+    assert debates.splitlines()[0].startswith("debate_id,source_id,side_a,side_b,outcome_type")
+
+
+def test_bad_file_fails_cleanly(hosted, data_dir):
+    client_for, _, _ = hosted
+    rae = client_for("Rae")
+    bad = data_dir / "bad.mp3"
+    bad.write_bytes(b"not audio")
+    with open(bad, "rb") as f:
+        r = rae.post("/api/recordings", data={"title": "x", "license_permission": "granted"},
+                     files={"file": ("bad.mp3", f, "audio/mpeg")})
+    assert r.status_code == 201
+    rec = rae.get("/api/recordings").json()[0]
+    assert rec["status"] == "failed" and rec["error"]
+
+
+def mark_round(c, aid):
+    d = c.put("/api/rounds/D001/speakers", json={"annotator_id": aid, "speakers": [
+        {"label": "Aff 1", "side": "Aff"}, {"label": "Neg 1", "side": "Neg"}]}).json()
+    s1, s2 = [s["speaker_id"] for s in d["speakers"]]
+    for sp, a, b in [(s1, 0, 25), (s2, 30, 58)]:
+        assert c.post("/api/rounds/D001/segments", json={
+            "annotator_id": aid, "kind": "speaker", "speaker_id": sp, "start_sec": a,
+            "end_sec": b}).status_code == 201
+    return c.post("/api/rounds/D001/done", json={"annotator_id": aid}).json()
+
+
+def test_done_cuts_clips_review_and_hand_out(hosted, data_dir):
+    client_for, codes, _ = hosted
+    rae, sam = client_for("Rae"), client_for("Sam")
+    add_upload(rae, data_dir)
+    done = mark_round(rae, "A02")
+    assert done["clips_made"] > 0
+    clips = rae.get("/api/rounds/D001/clips?annotator_id=A02").json()
+    assert all(c["qc_status"] == "pending" for c in clips)
+    assert sam.get("/api/rounds/D001/clips?annotator_id=A03").status_code == 403
+    # marker can play pending clips; others can't
+    assert rae.get(clips[0]["audio_url"]).status_code == 200
+    assert sam.get(f"/api/clips/{clips[0]['clip_id']}/audio?annotator_id=A03").status_code == 404
+    # pending clips are never handed out
+    assert sam.get("/api/progress?annotator_id=A03").json()["assigned"] == 0
+    decisions = [{"clip_id": c["clip_id"], "qc_status": "approved"} for c in clips[1:]]
+    decisions.append({"clip_id": clips[0]["clip_id"], "qc_status": "rejected", "reason": "noise"})
+    r = rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": decisions})
+    assert r.json()["handed_out"] == 2 * (len(clips) - 1)
+    # the marker isn't given their own round's clips while others are free
+    assert rae.get("/api/progress?annotator_id=A02").json()["assigned"] == 0
+    adm = client_for("Admin")
+    per = {p["annotator_id"]: p["assigned"] for p in adm.get("/api/admin/coverage").json()["per_annotator"]}
+    assert per["A02"] == 0 and per["A01"] + per["A03"] + per["A04"] == 2 * (len(clips) - 1)
+    assert sam.get("/api/progress?annotator_id=A03").json()["assigned"] == per["A03"] > 0
+    # labels only cover kept clips
+    labels = client_for("Admin").get("/api/export/labels.csv").text.splitlines()
+    assert len(labels) - 1 == len(clips) - 1
+    # handed-out clips are locked
+    r = rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": [
+        {"clip_id": clips[1]["clip_id"], "qc_status": "rejected"}]})
+    assert r.status_code == 409
+    assert rae.post("/api/rounds/D001/make-clips", json={"annotator_id": "A02"}).status_code == 409
+
+
+def test_recut_before_hand_out(hosted, data_dir):
+    client_for, _, _ = hosted
+    rae = client_for("Rae")
+    add_upload(rae, data_dir)
+    n = mark_round(rae, "A02")["clips_made"]
+    r = rae.post("/api/rounds/D001/make-clips", json={"annotator_id": "A02"})
+    assert r.status_code == 200 and r.json()["clips"] == n

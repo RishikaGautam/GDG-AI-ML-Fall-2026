@@ -1,4 +1,6 @@
-"""Download permitted sources and convert them to full-round 16 kHz mono WAV + rounds.csv.
+"""Bulk/offline version of the website's "Add a recording" form.
+
+Download permitted sources and convert them to full-round 16 kHz mono WAV + rounds.csv.
 
     brew install yt-dlp ffmpeg
     python ingest.py --sources sources.csv --debates debates.csv \
@@ -18,13 +20,13 @@ Re-running is safe: finished files are skipped.
 """
 import argparse
 import csv
-import shutil
-import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
 
 ALLOWED = {"granted", "official_download", "public_license"}
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "annotation_tool"))
+from annot.media import fetch as _fetch, to_wav  # noqa: E402  (same code the website uses)
 
 
 def read_csv(path):
@@ -32,41 +34,8 @@ def read_csv(path):
         return [{k.strip(): (v or "").strip() for k, v in row.items()} for row in csv.DictReader(f)]
 
 
-def need(tool):
-    if shutil.which(tool) is None:
-        sys.exit(f"{tool} not found: brew install {tool}")
-
-
 def fetch(src: dict, raw_dir: Path) -> Path:
-    sid, url = src["source_id"], src["source_url"]
-    existing = [p for p in raw_dir.glob(f"{sid}.*") if p.suffix not in (".json", ".part")]
-    if existing:
-        return existing[0]
-    parsed = urlparse(url)
-    if parsed.scheme in ("", "file"):
-        local = Path(parsed.path if parsed.scheme == "file" else url).expanduser()
-        if not local.is_file():
-            raise RuntimeError(f"local file not found: {local}")
-        dest = raw_dir / f"{sid}{local.suffix}"
-        shutil.copy2(local, dest)
-        return dest
-    need("yt-dlp")
-    subprocess.run(["yt-dlp", "--no-playlist", "-f", "bestaudio/best", "--write-info-json",
-                    "-o", str(raw_dir / f"{sid}.%(ext)s"), url], check=True)
-    files = [p for p in raw_dir.glob(f"{sid}.*") if p.suffix not in (".json", ".part")]
-    if not files:
-        raise RuntimeError("yt-dlp finished but produced no audio file")
-    return files[0]
-
-
-def to_wav(raw: Path, wav: Path):
-    if wav.exists():
-        return
-    need("ffmpeg")
-    tmp = wav.with_suffix(".tmp.wav")
-    subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw),
-                    "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(tmp)], check=True)
-    tmp.rename(wav)
+    return _fetch(src["source_url"], raw_dir, src["source_id"])
 
 
 def main():

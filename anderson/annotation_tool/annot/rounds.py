@@ -275,7 +275,15 @@ def build_router(settings, get_conn, require_admin, require_annotator) -> APIRou
         with conn:
             conn.execute("UPDATE rounds SET status = 'done', updated_at = ? WHERE round_id = ?",
                          (utcnow(), round_id))
-        return round_detail(conn, round_id)
+        from .recordings import make_clips  # local import: recordings imports this module's deps
+        out = round_detail(conn, round_id)
+        try:
+            out["clips_made"] = make_clips(conn, settings.data_dir, round_id)
+        except HTTPException as e:
+            out["clips_made"], out["clips_error"] = None, e.detail
+        except Exception as e:  # noqa: BLE001 - round stays done; user can retry from review page
+            out["clips_made"], out["clips_error"] = None, f"couldn't cut clips: {e}"
+        return out
 
     @router.post("/api/rounds/{round_id}/reopen")
     def reopen(round_id: str, body: AnnotatorIn, conn=Depends(get_conn)):

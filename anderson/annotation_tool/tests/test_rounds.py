@@ -103,7 +103,10 @@ def test_export_and_make_clips(round_client, data_dir, tmp_path):
     seg(round_client, s1, 0, 25)
     seg(round_client, None, 25, 30, kind="crosstalk")
     seg(round_client, s2, 30, 59)
-    round_client.post("/api/rounds/R001/done", json={"annotator_id": "A01"})
+    done = round_client.post("/api/rounds/R001/done", json={"annotator_id": "A01"}).json()
+    assert done["clips_made"] > 0  # "I'm done" cuts clips on the server
+    server_ids = [c["clip_id"] for c in round_client.get(
+        "/api/rounds/R001/clips?annotator_id=A01").json()]
     text = round_client.get("/api/export/speaker_segments.csv").text
     assert text.splitlines()[0] == ("round_id,source_id,segment_id,kind,speaker_id,speaker_label,"
                                     "side,start_sec,end_sec,annotator_id,round_status")
@@ -117,5 +120,4 @@ def test_export_and_make_clips(round_client, data_dir, tmp_path):
         a, b = float(r["start_sec"]), float(r["end_sec"])
         assert 3.0 - 1e-6 <= b - a <= 5.0 + 1e-6
         assert not (25 < a < 30)  # nothing from the crosstalk section
-    rep = round_client.post("/api/import-clips", content=(data_dir / "clips.csv").read_text()).json()
-    assert rep["ok"] and rep["counts"]["imported"] == len(rows)
+    assert [r["clip_id"] for r in rows] == server_ids  # offline script == server cutting

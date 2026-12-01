@@ -8,19 +8,21 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import aggregate, rounds
+from . import aggregate, auth, recordings, rounds
 from .assign import AssignmentError, add_rater, assign_all, next_assignment
 from .config import EMOTION_NAMES, EMOTIONS, STRENGTH_ANCHORS, Settings, settings_from_env
 from .db import annotation_id, connect, init_db, parse_annotation_id, utcnow
 from .importer import import_manifest, resolve_audio
 from .schemas import (AnnotationIn, AnnotationOut, AnnotatorsIn, AssignIn, ClipView, FlagIn,
-                      LoginIn, Progress, RatingFields, SkipIn)
+                      Progress, RatingFields, SkipIn)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or settings_from_env()
     init_db(settings.db_path)
-    app = FastAPI(title="DebateLens Annotation Tool")
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    app = FastAPI(title="DebateLens Annotation Tool",
+                  dependencies=[Depends(auth.make_guard(settings))])
     app.state.settings = settings
 
     # ------------------------------------------------------------------ deps
@@ -31,7 +33,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             conn.close()
 
-    def require_admin(x_admin_token: str | None = Header(default=None)):
+    def require_admin(request: Request, x_admin_token: str | None = Header(default=None)):
+        user = getattr(request.state, "user", None)
+        if user is not None and user.role == "admin":
+            return
+        if settings.auth_required:
+            raise HTTPException(403, "Admins only.")
         if settings.admin_token and not (
                 x_admin_token and secrets.compare_digest(x_admin_token, settings.admin_token)):
             raise HTTPException(401, "admin token required (X-Admin-Token header)")
@@ -94,11 +101,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"emotions": [{"code": e, "name": EMOTION_NAMES[e]} for e in EMOTIONS],
                 "strength_anchors": STRENGTH_ANCHORS}
 
-    @app.post("/api/login")
-    def login(body: LoginIn, conn=Depends(get_conn)):
-        require_annotator(conn, body.annotator_id.strip())
-        return {"annotator_id": body.annotator_id.strip()}
-
     @app.get("/api/progress", response_model=Progress)
     def progress(annotator_id: str, conn=Depends(get_conn)):
         require_annotator(conn, annotator_id)
@@ -142,10 +144,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return clip_view(conn, clip_id, annotator_id)
 
     @app.get("/api/clips/{clip_id}/audio")
-    def audio(clip_id: str, annotator_id: str, conn=Depends(get_conn)):
+    def audio(clip_id: str, annotator_id: str, request: Request, conn=Depends(get_conn)):
         require_annotator(conn, annotator_id)
-        assignment(conn, clip_id, annotator_id)
-        row = conn.execute("SELECT audio_path FROM clips WHERE clip_id = ?", (clip_id,)).fetchone()
+        row = conn.execute("SELECT c.audio_path, r.claimed_by FROM clips c LEFT JOIN rounds r "
+                           "ON r.round_id = c.debate_id WHERE c.clip_id = ?", (clip_id,)).fetchone()
+        user = getattr(request.state, "user", None)
+        if row is None or not (row["claimed_by"] == annotator_id
+                               or (user is not None and user.role == "admin")):
+            assignment(conn, clip_id, annotator_id)
         try:
             path = resolve_audio(settings.data_dir, row["audio_path"])
         except ValueError as e:
@@ -194,7 +200,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/admin/annotators", dependencies=admin)
     def list_annotators(conn=Depends(get_conn)):
-        return [dict(r) for r in conn.execute("SELECT * FROM annotators ORDER BY annotator_id")]
+        return [dict(r) for r in conn.execute(
+            "SELECT annotator_id, display_name, role, active, created_at FROM annotators "
+            "ORDER BY annotator_id")]
 
     @app.post("/api/admin/annotators", dependencies=admin)
     def add_annotators(body: AnnotatorsIn, conn=Depends(get_conn)):
@@ -286,7 +294,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                              text_fields=("speaker_label",)),
                             "speaker_segments.csv")
 
+    @app.get("/api/export/sources.csv", dependencies=admin)
+    def export_sources(conn=Depends(get_conn)):
+        rows = [dict(r) for r in conn.execute("SELECT * FROM sources ORDER BY source_id")]
+        return csv_response(aggregate.to_csv(rows, recordings.SOURCE_HEADERS,
+                                             text_fields=("title", "access_notes")), "sources.csv")
+
+    @app.get("/api/export/debates.csv", dependencies=admin)
+    def export_debates(conn=Depends(get_conn)):
+        rows = [dict(r) for r in conn.execute("SELECT * FROM debates ORDER BY debate_id")]
+        return csv_response(aggregate.to_csv(rows, recordings.DEBATE_HEADERS, text_fields=()),
+                            "debates.csv")
+
+    jobs = recordings.Jobs(settings)
+    app.state.jobs = jobs
+    app.include_router(recordings.build_router(settings, get_conn, require_admin, require_annotator, jobs))
     app.include_router(rounds.build_router(settings, get_conn, require_admin, require_annotator))
+    jobs.resume()
 
     # ------------------------------------------------------------------ built frontend
     dist = Path(__file__).resolve().parent.parent / "web" / "dist"
