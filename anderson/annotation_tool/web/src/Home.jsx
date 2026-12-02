@@ -66,6 +66,7 @@ export default function Home() {
             </div>
           </a>
         </div>
+        <p className="admin-link"><a href="#/results">Results: emotion labels so far →</a></p>
         {isAdmin() && (
           <p className="admin-link"><a href="#/admin">Admin: people, recordings and downloads →</a></p>
         )}

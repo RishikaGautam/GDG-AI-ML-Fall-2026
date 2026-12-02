@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, authRequired, currentUser, downloadExport, getAdminToken, isAdmin, setAdminToken } from "./api.js";
 import { TopBar } from "./Layout.jsx";
-import { PERMISSIONS, recordingStatus, shortUrl } from "./AddRecording.jsx";
+import { recordingStatus, shortUrl } from "./AddRecording.jsx";
 import { fmt } from "./util.js";
 
 function Section({ title, hint, children }) {
@@ -162,14 +162,14 @@ export default function Admin() {
 
         <PeopleSection people={people} setPeople={setPeople} loadState={peopleA.state} />
 
-        <Section title="Recordings" hint="Everything added with “Add a recording”. Recordings waiting for permission aren't downloaded until you set one of the cleared options.">
+        <Section title="Recordings" hint="Everything added with “Add a recording”.">
           <div><button className="btn small" onClick={loadRecs}>Refresh</button></div>
           {recs && recs.length === 0 && <p className="muted small">Nothing added yet. <a href="#/add">Add a recording</a></p>}
           {recs && recs.length > 0 && (
             <div className="tablewrap">
               <table>
-                <thead><tr><th>Recording</th><th>Added by</th><th>Permission</th><th>Status</th></tr></thead>
-                <tbody>{recs.map((r) => <RecordingRow key={r.id} r={r} nameOf={nameOf} onDone={loadRecs} />)}</tbody>
+                <thead><tr><th>Recording</th><th>Added by</th><th>Status</th></tr></thead>
+                <tbody>{recs.map((r) => <RecordingRow key={r.id} r={r} nameOf={nameOf} />)}</tbody>
               </table>
             </div>
           )}
@@ -304,7 +304,7 @@ export default function Admin() {
             <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/speaker_segments.csv", "speaker_segments.csv"))}>Speaker sections (speaker_segments.csv)</button>
           </div>
           <div className="row">
-            <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/sources.csv", "sources.csv"))}>Recordings &amp; permissions (sources.csv)</button>
+            <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/sources.csv", "sources.csv"))}>Recordings (sources.csv)</button>
             <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/debates.csv", "debates.csv"))}>Teams &amp; results (debates.csv)</button>
           </div>
           <Msg state={dlA.state} />
@@ -475,12 +475,8 @@ function PersonRow({ p, isMe, setPeople, onCode }) {
 
 // ------------------------------------------------------------------ recordings
 
-function RecordingRow({ r, nameOf, onDone }) {
-  const a = useAction();
-  const [perm, setPerm] = useState("");
-  const [notes, setNotes] = useState("");
+function RecordingRow({ r, nameOf }) {
   const st = recordingStatus(r);
-  const permLabel = PERMISSIONS.find((p) => p.value === r.license_permission)?.label || r.license_permission;
   return (
     <tr>
       <td>
@@ -488,26 +484,6 @@ function RecordingRow({ r, nameOf, onDone }) {
         <div className="muted small">{r.method === "upload" ? "Uploaded file" : <a href={r.source_url} target="_blank" rel="noreferrer">{shortUrl(r.source_url)}</a>}</div>
       </td>
       <td>{r.created_by ? nameOf(r.created_by) : "—"}</td>
-      <td>
-        {r.status === "needs_permission" ? (
-          <div className="stack tight">
-            <select value={perm} onChange={(e) => setPerm(e.target.value)} aria-label="Permission">
-              <option value="">Set permission…</option>
-              {PERMISSIONS.filter((p) => p.value !== "permission_pending").map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-            </select>
-            {perm && (
-              <>
-                <input className="small-input wide" value={notes} placeholder="Where's the permission? (optional)" onChange={(e) => setNotes(e.target.value)} />
-                <button className="btn small primary" disabled={a.busy} onClick={async () => {
-                  const res = await a.run(() => api.setPermission(r.id, perm, notes.trim()));
-                  if (res) onDone();
-                }}>Save and start download</button>
-              </>
-            )}
-          </div>
-        ) : permLabel}
-        {a.state?.error && <div className="err-text small">{a.state.error}</div>}
-      </td>
       <td>
         <span className={`pill ${st.tone}`}>{st.text}</span>
         {r.status === "failed" && r.error && <div className="err-text small">{r.error}</div>}

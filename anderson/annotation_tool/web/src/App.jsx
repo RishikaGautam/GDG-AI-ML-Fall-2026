@@ -5,6 +5,7 @@ import Rounds from "./Rounds.jsx";
 import Round from "./Round.jsx";
 import ClipReview from "./ClipReview.jsx";
 import Annotate from "./Annotate.jsx";
+import Results from "./Results.jsx";
 import Admin from "./Admin.jsx";
 import AddRecording from "./AddRecording.jsx";
 import { UNAUTHORIZED_EVENT, authRequired, getAnnotator, loadSession } from "./api.js";
@@ -62,6 +63,7 @@ export default function App() {
   const [head, ...rest] = route.split("/");
   if (head === "admin") return <Admin />;
   if (head === "add") return <AddRecording />;
+  if (head === "results") return <Results />;
   if (head === "rounds") return <Rounds />;
   if (head === "round" && rest.length) {
     if (rest.length > 1 && rest[rest.length - 1] === "clips") {

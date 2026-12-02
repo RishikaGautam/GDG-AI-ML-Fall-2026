@@ -285,6 +285,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rows = [row for row, _ in aggregate.label_rows(conn)]
         return csv_response(aggregate.to_csv(rows, aggregate.LABEL_HEADERS), "labels.csv")
 
+    # Combined labels for everyone signed in (team decision: always available, all kept clips).
+    @app.get("/api/results")
+    def results(conn=Depends(get_conn)):
+        return [{**row, "review_reasons": why} for row, why in aggregate.label_rows(conn)]
+
+    @app.get("/api/results.csv")
+    def results_csv(conn=Depends(get_conn)):
+        rows = [row for row, _ in aggregate.label_rows(conn)]
+        return csv_response(aggregate.to_csv(rows, aggregate.LABEL_HEADERS), "labels.csv")
+
     @app.get("/api/export/assignment_status.csv", dependencies=admin)
     def export_assignments(conn=Depends(get_conn)):
         return csv_response(aggregate.to_csv(aggregate.assignment_rows(conn),

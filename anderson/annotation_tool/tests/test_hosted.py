@@ -267,3 +267,20 @@ def test_uploader_who_is_not_marker(hosted, data_dir):
     mark_round(rae, "A02")
     assert rate_too(sam, "A03").status_code == 200
     assert rate_too(rae, "A02").status_code == 409
+
+
+def test_results_open_to_all_signed_in_and_live(hosted, data_dir):
+    client_for, _, _ = hosted
+    rae, ids, dec = setup_sent(client_for, data_dir)
+    rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": dec})
+    assert client_for().get("/api/results").status_code == 401
+    assert client_for().get("/api/results.csv").status_code == 401
+    assert len(rae.get("/api/results").json()) == len(ids)
+    sam = client_for("Sam")
+    cid = next(r[0] for r in rows(client_for) if r[1] == "A03")
+    submit(sam, "A03", cid)  # one of two ratings in: already visible
+    row = next(r for r in rae.get("/api/results").json() if r["clip_id"] == cid)
+    assert row["n_valid_raters"] == 1 and row["consensus_emotion"] == "ANG"
+    assert "A03" not in rae.get("/api/results").text
+    assert rae.get("/api/results.csv").text == client_for("Admin").get("/api/export/labels.csv").text
+    assert "winner" not in rae.get("/api/results.csv").text

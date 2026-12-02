@@ -2,12 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, authRequired, getAnnotator, uploadForm } from "./api.js";
 import { TopBar } from "./Layout.jsx";
 
-export const PERMISSIONS = [
-  { value: "granted", label: "The owner gave us permission" },
-  { value: "official_download", label: "The owner offers a download" },
-  { value: "public_license", label: "It has a reuse license (e.g. Creative Commons)" },
-  { value: "permission_pending", label: "Not yet — save it for later" },
-];
 const DEBATE_TYPES = [
   { value: "college", label: "College" },
   { value: "high_school", label: "High school" },
@@ -90,7 +84,7 @@ export default function AddRecording() {
       <TopBar back="home" />
       <main className="page">
         <h1>Add a recording</h1>
-        <p className="lede">Upload an MP3 of a debate. It shows up in “Mark who's speaking” when it's ready. Only upload recordings we have permission to use.</p>
+        <p className="lede">Upload an MP3 of a debate. It shows up in “Mark who's speaking” when it's ready.</p>
 
         {added && (
           <div className="alert ok">
