@@ -84,8 +84,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (clip_id, body.annotator_id, body.primary_emotion, body.secondary_emotion,
                      body.strength, body.status, body.reason, body.notes, utcnow(), version))
-                conn.execute("UPDATE assignments SET status = 'complete' "
-                             "WHERE clip_id = ? AND annotator_id = ?", (clip_id, body.annotator_id))
+                done = conn.execute("UPDATE assignments SET status = 'complete' WHERE clip_id = ? "
+                                    "AND annotator_id = ?", (clip_id, body.annotator_id))
+                if done.rowcount == 0:  # swapped to another rater meanwhile: roll back
+                    raise HTTPException(404, "clip is not assigned to this annotator")
         except sqlite3.IntegrityError as e:
             raise HTTPException(409, f"conflicting submission: {e}") from e
         r = conn.execute("SELECT * FROM annotations WHERE id = ?", (cur.lastrowid,)).fetchone()

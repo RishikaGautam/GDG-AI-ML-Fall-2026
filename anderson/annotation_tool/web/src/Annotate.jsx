@@ -252,9 +252,19 @@ export default function Annotate() {
         <TopBar back="home" right={progressText} />
         <main className="page narrow">
           <div className="done-box">
-            <div className="done-check" aria-hidden>✓</div>
-            <h1>All done — thank you!</h1>
-            <p className="muted">Every clip you were given is saved. You can still go back and change an answer.</p>
+            {progress?.assigned !== 0 && <div className="done-check" aria-hidden>✓</div>}
+            {progress?.assigned === 0 ? (
+              <>
+                <h1>No clips for you yet</h1>
+                <p className="muted">Clips from a recording you marked go to other people first. To rate them
+                  yourself, open that recording's “Check the clips” page and tick “I want to rate these clips too”.</p>
+              </>
+            ) : (
+              <>
+                <h1>All done — thank you!</h1>
+                <p className="muted">Every clip you were given is saved. You can still go back and change an answer.</p>
+              </>
+            )}
             <div className="row center">
               <button className="btn" disabled={!prevId} onClick={() => go(prevId)}>← Review my last clip</button>
               <a className="btn primary" href="#/">Back to home</a>

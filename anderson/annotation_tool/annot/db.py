@@ -137,6 +137,13 @@ CREATE TABLE IF NOT EXISTS debates (
     outcome_confidence TEXT NOT NULL DEFAULT 'unknown'
 );
 
+-- The marker or uploader who chose to be one of the raters for a round's clips.
+CREATE TABLE IF NOT EXISTS round_volunteers (
+    round_id     TEXT PRIMARY KEY REFERENCES rounds(round_id),
+    annotator_id TEXT NOT NULL REFERENCES annotators(annotator_id),
+    created_at   TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS recordings (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     source_id   TEXT NOT NULL REFERENCES sources(source_id),

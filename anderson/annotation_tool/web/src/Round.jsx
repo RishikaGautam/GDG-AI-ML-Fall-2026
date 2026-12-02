@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getAnnotator, isAdmin } from "./api.js";
 import { clipsErrors } from "./ClipReview.jsx";
+import RateToo from "./RateToo.jsx";
 import { TopBar } from "./Layout.jsx";
 import { roundStatus } from "./Rounds.jsx";
 import { fmt, fmtPrecise, isTypingTarget, navigate, parseTime } from "./util.js";
@@ -307,6 +308,9 @@ export default function Round({ roundId }) {
             <span>Admin: you can check this round's clips.</span>
             <a className="btn" href={`#/round/${encodeURIComponent(roundId)}/clips`}>Check the clips →</a>
           </div>
+        )}
+        {r.status === "done" && othersRound && (
+          <RateToo round={r} me={me} onChange={async () => setR(await api.round(roundId, me))} />
         )}
         {clipsNote && r.status === "done" && (
           <div className="alert error">

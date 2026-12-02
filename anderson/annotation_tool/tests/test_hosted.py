@@ -191,3 +191,78 @@ def test_recut_before_hand_out(hosted, data_dir):
     n = mark_round(rae, "A02")["clips_made"]
     r = rae.post("/api/rounds/D001/make-clips", json={"annotator_id": "A02"})
     assert r.status_code == 200 and r.json()["clips"] == n
+
+
+def setup_sent(client_for, data_dir):
+    rae = client_for("Rae")
+    add_upload(rae, data_dir)
+    mark_round(rae, "A02")
+    ids = [c["clip_id"] for c in rae.get("/api/rounds/D001/clips?annotator_id=A02").json()]
+    return rae, ids, [{"clip_id": i, "qc_status": "approved"} for i in ids]
+
+
+def rows(client_for):
+    text = client_for("Admin").get("/api/export/assignment_status.csv").text.splitlines()[1:]
+    return [r.split(",") for r in text]
+
+
+def rate_too(c, aid, rate=True):
+    return c.post("/api/rounds/D001/rate-too", json={"annotator_id": aid, "rate": rate})
+
+
+def submit(c, aid, cid):
+    return c.post("/api/annotations", json={"annotator_id": aid, "clip_id": cid, "status": "valid",
+                                            "primary_emotion": "ANG", "strength": 3})
+
+
+def test_marker_opts_in_before_sending(hosted, data_dir):
+    client_for, _, _ = hosted
+    rae, ids, dec = setup_sent(client_for, data_dir)
+    assert rate_too(rae, "A02").status_code == 200
+    rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": dec})
+    rs = rows(client_for)
+    assert len(rs) == 2 * len(ids) and sum(r[1] == "A02" for r in rs) == len(ids)
+
+
+def test_marker_opts_in_after_sending_and_back_out(hosted, data_dir):
+    client_for, _, _ = hosted
+    rae, ids, dec = setup_sent(client_for, data_dir)
+    rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": dec})
+    # finish every rating on one clip, and one of two on another: those ratings must survive
+    who = {"A01": "Admin", "A03": "Sam", "A04": "Kai"}
+    first = [r for r in rows(client_for) if r[0] == ids[0]]
+    for _, aid, _ in first:
+        assert submit(client_for(who[aid]), aid, ids[0]).status_code == 201
+    half = next(r for r in rows(client_for) if r[0] == ids[1])
+    assert submit(client_for(who[half[1]]), half[1], ids[1]).status_code == 201
+    out = rate_too(rae, "A02").json()
+    assert out["added"] == len(ids) - 1 and out["already_full"] == 1
+    rs = rows(client_for)
+    assert all(sum(r[0] == i for r in rs) == 2 for i in ids)
+    assert [ids[1], half[1], "complete"] in rs and [ids[1], "A02", "pending"] in rs
+    assert rate_too(rae, "A02").json()["added"] == 0  # repeat does nothing
+    # a person swapped off a clip can't submit it
+    off = next(a for a in who if not any(r[:2] == [ids[2], a] for r in rs))
+    assert submit(client_for(who[off]), off, ids[2]).status_code == 404
+    assert submit(rae, "A02", ids[2]).status_code == 201
+    rate_too(rae, "A02", False)
+    rs = rows(client_for)
+    assert all(sum(r[0] == i for r in rs) == 2 for i in ids)
+    assert [r for r in rs if r[1] == "A02"] == [[ids[2], "A02", "complete"]]
+
+
+def test_only_marker_or_uploader_one_per_recording(hosted, data_dir):
+    client_for, _, _ = hosted
+    rae, _, _ = setup_sent(client_for, data_dir)
+    assert rate_too(client_for("Sam"), "A03").status_code == 403
+    rate_too(rae, "A02")
+    assert rae.get("/api/rounds/D001?annotator_id=A02").json()["volunteer"] == "A02"
+
+
+def test_uploader_who_is_not_marker(hosted, data_dir):
+    client_for, _, _ = hosted
+    sam, rae = client_for("Sam"), client_for("Rae")
+    add_upload(sam, data_dir)
+    mark_round(rae, "A02")
+    assert rate_too(sam, "A03").status_code == 200
+    assert rate_too(rae, "A02").status_code == 409

@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from pydantic import BaseModel, Field
 
 from . import auth, clipper, media
-from .assign import AssignmentError, assign_all
+from .assign import AssignmentError, assign_all, unvolunteer, volunteer
 from .db import connect, utcnow
 from .importer import probe_wav
 from .schemas import sanitize
@@ -66,6 +66,11 @@ class QcDecision(BaseModel):
 
 class AnnotatorBody(BaseModel):
     annotator_id: str
+
+
+class RateTooIn(BaseModel):
+    annotator_id: str
+    rate: bool
 
 
 class QcIn(BaseModel):
@@ -456,6 +461,27 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
                                d.clip_id) for d in body.decisions])
         handed, note = hand_out(conn, settings.raters_per_clip)
         return {"ok": True, "handed_out": handed, "note": note}
+
+    @router.post("/api/rounds/{round_id}/rate-too")
+    def rate_too(round_id: str, body: RateTooIn, conn=Depends(get_conn)):
+        """Marker/uploader opts in (or back out) as one of the raters for this round's clips."""
+        require_annotator(conn, body.annotator_id)
+        r = conn.execute("SELECT r.claimed_by, c.created_by FROM rounds r LEFT JOIN recordings c "
+                         "ON c.debate_id = r.round_id WHERE r.round_id = ?", (round_id,)).fetchone()
+        if r is None:
+            raise HTTPException(404, "unknown round")
+        if body.annotator_id not in (r["claimed_by"], r["created_by"]):
+            raise HTTPException(403, "only the person who added or marked this recording can choose this")
+        out = {"added": 0, "already_full": 0}
+        try:
+            if body.rate:
+                out = volunteer(conn, round_id, body.annotator_id, settings.raters_per_clip)
+            else:
+                unvolunteer(conn, round_id, body.annotator_id)
+        except AssignmentError as e:
+            raise HTTPException(409, str(e)) from e
+        hand_out(conn, settings.raters_per_clip)
+        return {"rating": body.rate, **out}
 
     return router
 

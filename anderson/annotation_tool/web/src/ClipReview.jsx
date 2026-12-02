@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getAnnotator, isAdmin } from "./api.js";
+import RateToo from "./RateToo.jsx";
 import { TopBar } from "./Layout.jsx";
 import { fmtPrecise, isTypingTarget } from "./util.js";
 
@@ -237,8 +238,10 @@ export default function ClipReview({ roundId }) {
         <p className="lede">
           {round.title}: we cut {clips.length} short clip{clips.length === 1 ? "" : "s"} from the sections you marked.
           Listen to each one. Keep it if you hear <b>one person</b> clearly. Throw it out if not.
+          Emotions are rated later, under Rate clips.
         </p>
 
+        <RateToo round={round} me={me} onChange={load} />
         {loadError && <div className="alert error">{loadError}</div>}
         {clips.length === 0 && (
           <div className="empty stack center">

@@ -164,6 +164,8 @@ export const api = {
   roundClips: (id, a) => request(`/api/rounds/${q(id)}/clips?annotator_id=${q(a)}`),
   reviewClips: (id, annotator_id, decisions) =>
     request(`/api/rounds/${q(id)}/clips/review`, post({ annotator_id, decisions })),
+  rateToo: (id, annotator_id, rate) =>
+    request(`/api/rounds/${q(id)}/rate-too`, post({ annotator_id, rate })),
   makeClips: (id, annotator_id) => request(`/api/rounds/${q(id)}/make-clips`, post({ annotator_id })),
 
   // recordings
