@@ -90,7 +90,7 @@ def add_upload(c, data_dir, permission="granted", **extra):
     form = {"title": "Practice", "license_permission": permission, "side_a": "Aff", "side_b": "Neg",
             **extra}
     with open(wav, "rb") as f:
-        return c.post("/api/recordings", data=form, files={"file": ("round.wav", f, "audio/wav")})
+        return c.post("/api/recordings", data=form, files={"file": ("round.mp3", f, "audio/mpeg")})
 
 
 def test_upload_recording_becomes_round(hosted, data_dir):
@@ -111,8 +111,9 @@ def test_recording_validation_and_permission_gate(hosted, data_dir):
     client_for, _, _ = hosted
     rae, adm = client_for("Rae"), client_for("Admin")
     assert rae.post("/api/recordings", data={"title": "x", "license_permission": "granted"}).status_code == 422
-    assert rae.post("/api/recordings", data={"title": "x", "license_permission": "granted",
-                                             "source_url": "ftp://x"}).status_code == 422
+    assert rae.post("/api/recordings", data={"title": "x"},
+                    files={"file": ("a.wav", b"x", "audio/wav")}).status_code == 422  # MP3 only
+    assert rae.post("/api/recordings", data={"title": "x", "source_url": "https://e.com/a.mp3"}).status_code == 422
     assert add_upload(rae, data_dir, outcome_type="unknown", winner_side="Aff").status_code == 422
     assert add_upload(rae, data_dir, outcome_type="official_judge_decision",
                       winner_side="Someone").status_code == 422

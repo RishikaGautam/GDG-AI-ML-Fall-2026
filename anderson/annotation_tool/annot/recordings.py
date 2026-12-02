@@ -1,7 +1,6 @@
 """People, recordings ("Add a recording" form), and clip review.
 
-Recording flow: form (link or upload) -> sources + debates rows -> background job downloads
-and converts -> round appears under "Mark who's speaking". Recordings without a cleared
+Recording flow: MP3 upload form -> sources + debates rows -> background job converts -> round appears under "Mark who's speaking". Recordings without a cleared
 license_permission are saved but not downloaded until an admin updates the permission.
 
 Clip flow: marker presses "I'm done" -> clips are cut (qc_status 'pending') -> the marker
@@ -32,7 +31,6 @@ SOURCE_HEADERS = ["source_id", "source_url", "title", "debate_type", "recording_
                   "license_permission", "access_notes", "tournament", "round_name", "submitted_by"]
 DEBATE_HEADERS = ["debate_id", "source_id", "side_a", "side_b", "outcome_type", "winner_side",
                   "result_value", "result_source_url", "outcome_confidence"]
-UPLOAD_EXT = {".mp3", ".m4a", ".mp4", ".webm", ".wav", ".flac", ".ogg", ".opus", ".mov", ".aac", ".mkv"}
 
 
 class PersonIn(BaseModel):
@@ -293,8 +291,7 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
     async def add_recording(
         request: Request,
         title: str = Form(..., min_length=1, max_length=200),
-        source_url: str = Form(""),
-        license_permission: str = Form(...),
+        license_permission: str = Form("granted"),
         access_notes: str = Form(""),
         debate_type: str = Form("college"),
         recording_date: str = Form(""),
@@ -318,16 +315,12 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
         if winner_side and outcome_type == "unknown":
             raise HTTPException(422, "only fill in the winner when you have an official result")
         if winner_side and winner_side not in (side_a, side_b):
-            raise HTTPException(422, "winner must be one of the two teams, written the same way")
-        has_file = file is not None and file.filename
-        url = source_url.strip()
-        if not has_file and not url:
-            raise HTTPException(422, "paste a link or choose a file")
-        if url and not re.match(r"https?://", url):
-            raise HTTPException(422, "link must start with http:// or https://")
-        ext = Path(file.filename).suffix.lower() if has_file else ""
-        if has_file and ext not in UPLOAD_EXT:
-            raise HTTPException(422, f"unsupported file type {ext or '(none)'}; use audio or video")
+            raise HTTPException(422, "winner must be side A or side B, written the same way")
+        if file is None or not file.filename:
+            raise HTTPException(422, "choose an MP3 file")
+        ext = Path(file.filename).suffix.lower()
+        if ext != ".mp3":
+            raise HTTPException(422, "only MP3 files can be uploaded")
 
         conn = connect(settings.db_path)
         try:
@@ -338,7 +331,7 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
                 conn.execute(
                     f"INSERT INTO sources ({', '.join(SOURCE_HEADERS)}, created_at) "
                     f"VALUES ({', '.join('?' * (len(SOURCE_HEADERS) + 1))})",
-                    (sid, url or None, sanitize(title), debate_type, recording_date or None,
+                    (sid, None, sanitize(title), debate_type, recording_date or None,
                      license_permission, sanitize(access_notes), sanitize(tournament),
                      sanitize(round_name), who, now))
                 conn.execute(
@@ -351,23 +344,22 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
                 cur = conn.execute(
                     "INSERT INTO recordings (source_id, debate_id, method, status, created_by, "
                     "created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
-                    (sid, did, "upload" if has_file else "url", status, who, now, now))
+                    (sid, did, "upload", status, who, now, now))
                 job_id = cur.lastrowid
-            if has_file:
-                raw_dir = settings.data_dir / "raw"
-                raw_dir.mkdir(parents=True, exist_ok=True)
-                dest, limit, size = raw_dir / f"{sid}{ext}", settings.max_upload_mb * 1024 * 1024, 0
-                with open(dest, "wb") as out:
-                    while chunk := await file.read(1024 * 1024):
-                        size += len(chunk)
-                        if size > limit:
-                            out.close()
-                            dest.unlink(missing_ok=True)
-                            with conn:
-                                conn.execute("UPDATE recordings SET status = 'failed', error = ? "
-                                             "WHERE id = ?", ("file too large", job_id))
-                            raise HTTPException(413, f"file is over {settings.max_upload_mb} MB")
-                        out.write(chunk)
+            raw_dir = settings.data_dir / "raw"
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            dest, limit, size = raw_dir / f"{sid}{ext}", settings.max_upload_mb * 1024 * 1024, 0
+            with open(dest, "wb") as out:
+                while chunk := await file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > limit:
+                        out.close()
+                        dest.unlink(missing_ok=True)
+                        with conn:
+                            conn.execute("UPDATE recordings SET status = 'failed', error = ? "
+                                         "WHERE id = ?", ("file too large", job_id))
+                        raise HTTPException(413, f"file is over {settings.max_upload_mb} MB")
+                    out.write(chunk)
         finally:
             conn.close()
         if status == "queued":

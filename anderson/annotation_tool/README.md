@@ -15,7 +15,7 @@ See [../pipeline/](../pipeline/) for getting recordings in.
 Teammates only need a browser and their access code.
 
 Flow on the site:
-1. **Add a recording:** paste a link or upload a file. The server downloads and converts it.
+1. **Add a recording:** upload an MP3. The server converts it.
 2. **Mark who's speaking:** mark speaker turns on the full round, then press "I'm done". The
    server cuts 3–5 s clips at pauses.
 3. **Check the clips:** the person who marked the round keeps or throws out each clip. Kept

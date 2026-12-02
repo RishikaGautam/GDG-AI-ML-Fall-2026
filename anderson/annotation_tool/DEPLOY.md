@@ -69,10 +69,6 @@ channel).
 `0 4 * * * cd /root/GDG-AI-ML-Fall-2026/anderson/annotation_tool && docker compose exec -T app python -m annot.cli backup`.
 The ratings in the database are the part that can't be recreated.
 
-**YouTube links:** YouTube sometimes blocks downloads from cloud servers ("Sign in to
-confirm you're not a bot"). When that happens the recording shows **Failed**. Upload the
-file instead, or rebuild to update the downloader (`docker compose build --no-cache app && docker compose up -d`).
-
 ## Notes
 - The image hasn't been test-built yet. If `docker compose up --build` fails, send the error
   output.

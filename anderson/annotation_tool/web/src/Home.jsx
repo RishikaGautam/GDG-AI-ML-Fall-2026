@@ -37,7 +37,7 @@ export default function Home() {
           <a className="task-card" href="#/add">
             <Icon><path d="M12 5v14M5 12h14" /></Icon>
             <h2>Add a recording</h2>
-            <p>Found a debate online? Paste the link or upload the file.</p>
+            <p>Upload an MP3 of a debate.</p>
             <div className="task-foot">
               {working ? `${working} getting ready…` : recs ? `${recs.length} added so far` : ""}
             </div>

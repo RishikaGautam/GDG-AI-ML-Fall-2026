@@ -13,21 +13,10 @@ const DEBATE_TYPES = [
   { value: "high_school", label: "High school" },
   { value: "political", label: "Political" },
 ];
-const OUTCOMES = [
-  { value: "unknown", label: "No official result" },
-  { value: "official_judge_decision", label: "Judges' decision" },
-  { value: "official_ballot_score", label: "Official ballot / score" },
-  { value: "post_debate_audience_vote", label: "Audience vote after the debate" },
-  { value: "post_debate_poll", label: "Poll after the debate" },
-];
-const ACCEPT = "audio/*,video/*,.mp3,.m4a,.mp4,.webm,.wav,.flac,.ogg,.opus,.mov,.aac,.mkv";
 const BUSY = ["queued", "downloading", "converting"];
 
-const BLANK = {
-  title: "", how: "link", source_url: "", tournament: "", round_name: "", recording_date: "",
-  debate_type: "college", side_a: "", side_b: "", license_permission: "", access_notes: "",
-  outcome_type: "unknown", winner_side: "", result_source_url: "",
-};
+const BLANK = { title: "", recording_date: "", debate_type: "college", side_a: "", side_b: "" };
+const isMp3 = (file) => /\.mp3$/i.test(file.name);
 
 export function fmtSize(bytes) {
   if (bytes == null) return "";
@@ -57,17 +46,10 @@ export default function AddRecording() {
   const set = (patch) => setF((x) => ({ ...x, ...patch }));
   const fileRef = useRef(null);
 
-  const teams = [f.side_a.trim(), f.side_b.trim()].filter(Boolean);
-  const hasResult = f.outcome_type !== "unknown";
-
   function problem() {
     if (!f.title.trim()) return "Give it a short name.";
-    if (f.how === "link") {
-      if (!f.source_url.trim()) return "Paste the link.";
-      if (!/^https?:\/\//i.test(f.source_url.trim())) return "The link should start with http:// or https://";
-    } else if (!file) return "Choose a file to upload.";
-    if (!f.license_permission) return "Pick one of the permission options.";
-    if (f.winner_side && !teams.includes(f.winner_side)) return "The winner has to be one of the two teams.";
+    if (!file) return "Choose an MP3 file.";
+    if (!isMp3(file)) return "That isn't an MP3 file. Please choose an .mp3.";
     return "";
   }
 
@@ -79,16 +61,12 @@ export default function AddRecording() {
     setAdded(null);
     const fd = new FormData();
     const fields = {
-      title: f.title.trim(), license_permission: f.license_permission, access_notes: f.access_notes.trim(),
-      debate_type: f.debate_type, recording_date: f.recording_date, tournament: f.tournament.trim(),
-      round_name: f.round_name.trim(), side_a: f.side_a.trim(), side_b: f.side_b.trim(),
-      outcome_type: f.outcome_type, winner_side: hasResult ? f.winner_side : "",
-      result_source_url: hasResult ? f.result_source_url.trim() : "",
+      title: f.title.trim(), debate_type: f.debate_type, recording_date: f.recording_date,
+      side_a: f.side_a.trim(), side_b: f.side_b.trim(),
     };
-    if (f.how === "link") fields.source_url = f.source_url.trim();
     if (!authRequired()) fields.annotator_id = getAnnotator();
     for (const [k, v] of Object.entries(fields)) fd.append(k, v);
-    if (f.how === "file") fd.append("file", file);
+    fd.append("file", file);
     setProgress(0);
     try {
       const rec = await uploadForm("/api/recordings", fd, setProgress);
@@ -112,14 +90,12 @@ export default function AddRecording() {
       <TopBar back="home" />
       <main className="page">
         <h1>Add a recording</h1>
-        <p className="lede">Paste a link to a debate or upload the file. The site fetches the audio and it shows up in “Mark who's speaking” when it's ready.</p>
+        <p className="lede">Upload an MP3 of a debate. It shows up in “Mark who's speaking” when it's ready. Only upload recordings we have permission to use.</p>
 
         {added && (
           <div className="alert ok">
             Added “{added.title}”.{" "}
-            {added.status === "needs_permission"
-              ? "It's saved and will be fetched once someone confirms permission."
-              : "It's being fetched now — see the list below."}
+            It's being prepared now. See the list below.
           </div>
         )}
 
@@ -132,45 +108,16 @@ export default function AddRecording() {
           </label>
 
           <fieldset className="choice">
-            <legend>Where's the recording?</legend>
-            <div className="seg" role="radiogroup">
-              <label className={f.how === "link" ? "on" : ""}>
-                <input type="radio" name="how" checked={f.how === "link"} onChange={() => set({ how: "link" })} />
-                Paste a link
-              </label>
-              <label className={f.how === "file" ? "on" : ""}>
-                <input type="radio" name="how" checked={f.how === "file"} onChange={() => set({ how: "file" })} />
-                Upload a file
-              </label>
-            </div>
-            {f.how === "link" ? (
-              <label className="field">
-                <span className="sr-only">Link</span>
-                <input type="url" inputMode="url" value={f.source_url} placeholder="https://www.youtube.com/watch?v=…"
-                       onChange={(e) => set({ source_url: e.target.value })} />
-                <small className="muted">YouTube, Vimeo or a direct link to an audio/video file. If a YouTube link fails, download the file and upload it instead.</small>
-              </label>
-            ) : (
-              <div className="stack tight">
-                <label className="file-pick">
-                  <input ref={fileRef} type="file" accept={ACCEPT}
-                         onChange={(e) => setFile(e.target.files?.[0] || null)} />
-                  <span className="btn">{file ? "Choose a different file" : "Choose a file…"}</span>
-                  <span className="muted small">{file ? `${file.name} · ${fmtSize(file.size)}` : "Audio or video, e.g. .mp3, .m4a, .mp4, .wav"}</span>
-                </label>
-              </div>
-            )}
+            <legend>MP3 file</legend>
+            <label className="file-pick">
+              <input ref={fileRef} type="file" accept=".mp3,audio/mpeg"
+                     onChange={(e) => { setFile(e.target.files?.[0] || null); setError(""); }} />
+              <span className="btn">{file ? "Choose a different file" : "Choose an MP3…"}</span>
+              <span className="muted small">{file ? `${file.name} · ${fmtSize(file.size)}` : "MP3 only"}</span>
+            </label>
           </fieldset>
 
           <div className="grid2">
-            <label className="field">
-              <span>Tournament <Opt /></span>
-              <input value={f.tournament} onChange={(e) => set({ tournament: e.target.value })} placeholder="e.g. Golden State League 2016" />
-            </label>
-            <label className="field">
-              <span>Round <Opt /></span>
-              <input value={f.round_name} onChange={(e) => set({ round_name: e.target.value })} placeholder="e.g. Finals" />
-            </label>
             <label className="field">
               <span>Date of the debate <Opt /></span>
               <input type="date" value={f.recording_date} onChange={(e) => set({ recording_date: e.target.value })} />
@@ -182,71 +129,17 @@ export default function AddRecording() {
               </select>
             </label>
             <label className="field">
-              <span>First team <Opt /></span>
+              <span>Side A <Opt /></span>
               <input value={f.side_a} onChange={(e) => set({ side_a: e.target.value })} placeholder="e.g. Oregon" />
             </label>
             <label className="field">
-              <span>Second team <Opt /></span>
+              <span>Side B <Opt /></span>
               <input value={f.side_b} onChange={(e) => set({ side_b: e.target.value })} placeholder="e.g. Washburn" />
             </label>
           </div>
 
-          <fieldset className="choice">
-            <legend>Are we allowed to use it?</legend>
-            <div className="radios">
-              {PERMISSIONS.map((p) => (
-                <label key={p.value} className={`radio-row ${f.license_permission === p.value ? "on" : ""}`}>
-                  <input type="radio" name="perm" value={p.value} checked={f.license_permission === p.value}
-                         onChange={() => set({ license_permission: p.value })} />
-                  {p.label}
-                </label>
-              ))}
-            </div>
-            {f.license_permission === "permission_pending" && (
-              <p className="muted small">We'll save the details but won't fetch the audio until someone confirms permission.</p>
-            )}
-            <label className="field">
-              <span>Where's the permission? <Opt /></span>
-              <input value={f.access_notes} onChange={(e) => set({ access_notes: e.target.value })}
-                     placeholder="e.g. email from Utah debate, 3 Dec" />
-            </label>
-          </fieldset>
-
-          <details className="more">
-            <summary>Official result (only if you found one)</summary>
-            <div className="stack">
-              <p className="muted small">
-                Only fill this in if there's a published result. Please don't guess who won. Nobody who
-                marks or rates this recording will see it.
-              </p>
-              <label className="field">
-                <span>Kind of result</span>
-                <select value={f.outcome_type} onChange={(e) => set({ outcome_type: e.target.value, ...(e.target.value === "unknown" ? { winner_side: "" } : {}) })}>
-                  {OUTCOMES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
-              </label>
-              {hasResult && (
-                <>
-                  <label className="field">
-                    <span>Winner</span>
-                    <select value={f.winner_side} onChange={(e) => set({ winner_side: e.target.value })}
-                            disabled={teams.length === 0}>
-                      <option value="">{teams.length ? "Pick a team" : "Enter the team names above first"}</option>
-                      {teams.map((t) => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                  </label>
-                  <label className="field">
-                    <span>Link to the result</span>
-                    <input type="url" value={f.result_source_url} placeholder="https://…"
-                           onChange={(e) => set({ result_source_url: e.target.value })} />
-                  </label>
-                </>
-              )}
-            </div>
-          </details>
-
           {error && <div className="alert error">{error}</div>}
-          {uploading && f.how === "file" && (
+          {uploading && (
             <div className="upload-progress" aria-live="polite">
               <div className="bar"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>
               <span className="small muted">
@@ -256,7 +149,7 @@ export default function AddRecording() {
           )}
           <div>
             <button className="btn primary big" disabled={uploading}>
-              {uploading ? (f.how === "file" ? "Uploading…" : "Adding…") : "Add recording"}
+              {uploading ? "Uploading…" : "Add recording"}
             </button>
           </div>
         </form>
@@ -329,7 +222,7 @@ function RecordingList() {
                 {r.status === "failed" && (
                   <div className="small err-text">
                     {r.error || "Something went wrong."}
-                    {r.method === "url" && " If this is a YouTube link, try downloading the file and uploading it instead."}
+                    {r.method === "url" && " Upload it as an MP3 instead."}
                   </div>
                 )}
               </div>
