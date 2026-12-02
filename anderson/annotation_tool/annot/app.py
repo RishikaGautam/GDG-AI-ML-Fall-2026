@@ -6,9 +6,10 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse
+from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 
-from . import aggregate, auth, recordings, rounds
+from . import aggregate, auth, recordings, rounds, training
 from .assign import AssignmentError, add_rater, assign_all, next_assignment
 from .config import EMOTION_NAMES, EMOTIONS, STRENGTH_ANCHORS, Settings, settings_from_env
 from .db import annotation_id, connect, init_db, parse_annotation_id, utcnow
@@ -294,6 +295,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def results_csv(conn=Depends(get_conn)):
         rows = [row for row, _ in aggregate.label_rows(conn)]
         return csv_response(aggregate.to_csv(rows, aggregate.LABEL_HEADERS), "labels.csv")
+
+    @app.get("/api/export/training_data.zip", dependencies=admin)
+    def export_training(conn=Depends(get_conn)):
+        path, n = training.build_zip(conn, settings.data_dir)
+        done = BackgroundTask(lambda: Path(path).unlink(missing_ok=True))
+        if n == 0:
+            Path(path).unlink(missing_ok=True)
+            raise HTTPException(409, "No rated clips yet. Rate some clips first.")
+        return FileResponse(path, media_type="application/zip",
+                            filename="debatelens_training_data.zip", background=done)
 
     @app.get("/api/export/assignment_status.csv", dependencies=admin)
     def export_assignments(conn=Depends(get_conn)):

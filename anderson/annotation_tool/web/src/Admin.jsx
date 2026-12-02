@@ -295,6 +295,12 @@ export default function Admin() {
 
         <Section title="Downloads">
           <div className="row">
+            <button className="btn primary" disabled={dlA.busy} onClick={() => dlA.run(() => downloadExport("/api/export/training_data.zip", "debatelens_training_data.zip"))}>
+              {dlA.busy ? "Preparing…" : "Download training data (.zip)"}
+            </button>
+            <span className="muted small">Rated clips, plus a table for Tyler's code</span>
+          </div>
+          <div className="row">
             <button className="btn" onClick={() => dlA.run(() => downloadExport(`/api/export/annotations.csv${latestOnly ? "?latest_only=true" : ""}`, "annotations.csv"))}>Ratings (annotations.csv)</button>
             <label className="check"><input type="checkbox" checked={latestOnly} onChange={(e) => setLatestOnly(e.target.checked)} /> latest version only</label>
           </div>

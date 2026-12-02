@@ -284,3 +284,29 @@ def test_results_open_to_all_signed_in_and_live(hosted, data_dir):
     assert "A03" not in rae.get("/api/results").text
     assert rae.get("/api/results.csv").text == client_for("Admin").get("/api/export/labels.csv").text
     assert "winner" not in rae.get("/api/results.csv").text
+
+
+def test_training_zip(hosted, data_dir):
+    import csv
+    import io
+    import zipfile
+    client_for, _, _ = hosted
+    adm = client_for("Admin")
+    rae, ids, dec = setup_sent(client_for, data_dir)
+    rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": dec})
+    url = "/api/export/training_data.zip"
+    assert rae.get(url).status_code == 403
+    assert adm.get(url).status_code == 409  # nothing rated yet
+    mine = [r[0] for r in rows(client_for) if r[1] == "A03"][:2]
+    for cid in mine:
+        submit(client_for("Sam"), "A03", cid)
+    r = adm.get(url)
+    assert r.status_code == 200
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    table = list(csv.DictReader(io.StringIO(z.read("debate_table.csv").decode())))
+    assert sorted(t["clip"] for t in table) == sorted(mine)
+    for t in table:
+        assert z.read(t["path"])[:4] == b"RIFF"
+        assert t["actor"].startswith("D001-S") and t["intended"] == "ANG" and t["p_ANG"] == "1"
+    assert "winner" not in z.read("debate_table.csv").decode()
+    assert len(z.read("labels.csv").decode().splitlines()) - 1 == len(ids)
