@@ -168,17 +168,19 @@ def test_done_cuts_clips_review_and_hand_out(hosted, data_dir):
     decisions = [{"clip_id": c["clip_id"], "qc_status": "approved"} for c in clips[1:]]
     decisions.append({"clip_id": clips[0]["clip_id"], "qc_status": "rejected", "reason": "noise"})
     r = rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": decisions})
-    assert r.json()["handed_out"] == 2 * (len(clips) - 1)
-    # the marker isn't given their own round's clips while others are free
-    assert rae.get("/api/progress?annotator_id=A02").json()["assigned"] == 0
-    adm = client_for("Admin")
-    per = {p["annotator_id"]: p["assigned"] for p in adm.get("/api/admin/coverage").json()["per_annotator"]}
-    assert per["A02"] == 0 and per["A01"] + per["A03"] + per["A04"] == 2 * (len(clips) - 1)
-    assert sam.get("/api/progress?annotator_id=A03").json()["assigned"] == per["A03"] > 0
+    assert r.status_code == 200
+    # open to everyone, the marker included; thrown-out clips to nobody
+    for c, a in ((rae, "A02"), (sam, "A03")):
+        assert c.get(f"/api/progress?annotator_id={a}").json()["assigned"] == len(clips) - 1
+    assert submit(sam, "A03", clips[0]["clip_id"]).status_code == 404
     # labels only cover kept clips
     labels = client_for("Admin").get("/api/export/labels.csv").text.splitlines()
     assert len(labels) - 1 == len(clips) - 1
-    # handed-out clips are locked
+    # unrated clips can still be un-kept; rated ones are locked
+    un = {"annotator_id": "A02", "decisions": [{"clip_id": clips[2]["clip_id"], "qc_status": "rejected"}]}
+    assert rae.post("/api/rounds/D001/clips/review", json=un).status_code == 200
+    assert submit(sam, "A03", clips[2]["clip_id"]).status_code == 404
+    assert submit(sam, "A03", clips[1]["clip_id"]).status_code == 201
     r = rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": [
         {"clip_id": clips[1]["clip_id"], "qc_status": "rejected"}]})
     assert r.status_code == 409
@@ -207,83 +209,65 @@ def rows(client_for):
     return [r.split(",") for r in text]
 
 
-def rate_too(c, aid, rate=True):
-    return c.post("/api/rounds/D001/rate-too", json={"annotator_id": aid, "rate": rate})
-
-
 def submit(c, aid, cid):
     return c.post("/api/annotations", json={"annotator_id": aid, "clip_id": cid, "status": "valid",
                                             "primary_emotion": "ANG", "strength": 3})
 
 
-def test_marker_opts_in_before_sending(hosted, data_dir):
-    client_for, _, _ = hosted
-    rae, ids, dec = setup_sent(client_for, data_dir)
-    assert rate_too(rae, "A02").status_code == 200
-    rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": dec})
-    rs = rows(client_for)
-    assert len(rs) == 2 * len(ids) and sum(r[1] == "A02" for r in rs) == len(ids)
-
-
-def test_marker_opts_in_after_sending_and_back_out(hosted, data_dir):
-    client_for, _, _ = hosted
-    rae, ids, dec = setup_sent(client_for, data_dir)
-    rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": dec})
-    # finish every rating on one clip, and one of two on another: those ratings must survive
-    who = {"A01": "Admin", "A03": "Sam", "A04": "Kai"}
-    first = [r for r in rows(client_for) if r[0] == ids[0]]
-    for _, aid, _ in first:
-        assert submit(client_for(who[aid]), aid, ids[0]).status_code == 201
-    half = next(r for r in rows(client_for) if r[0] == ids[1])
-    assert submit(client_for(who[half[1]]), half[1], ids[1]).status_code == 201
-    out = rate_too(rae, "A02").json()
-    assert out["added"] == len(ids) - 1 and out["already_full"] == 1
-    rs = rows(client_for)
-    assert all(sum(r[0] == i for r in rs) == 2 for i in ids)
-    assert [ids[1], half[1], "complete"] in rs and [ids[1], "A02", "pending"] in rs
-    assert rate_too(rae, "A02").json()["added"] == 0  # repeat does nothing
-    # a person swapped off a clip can't submit it
-    off = next(a for a in who if not any(r[:2] == [ids[2], a] for r in rs))
-    assert submit(client_for(who[off]), off, ids[2]).status_code == 404
-    assert submit(rae, "A02", ids[2]).status_code == 201
-    rate_too(rae, "A02", False)
-    rs = rows(client_for)
-    assert all(sum(r[0] == i for r in rs) == 2 for i in ids)
-    assert [r for r in rs if r[1] == "A02"] == [[ids[2], "A02", "complete"]]
-
-
-def test_only_marker_or_uploader_one_per_recording(hosted, data_dir):
-    client_for, _, _ = hosted
-    rae, _, _ = setup_sent(client_for, data_dir)
-    assert rate_too(client_for("Sam"), "A03").status_code == 403
-    rate_too(rae, "A02")
-    assert rae.get("/api/rounds/D001?annotator_id=A02").json()["volunteer"] == "A02"
-
-
-def test_uploader_who_is_not_marker(hosted, data_dir):
-    client_for, _, _ = hosted
-    sam, rae = client_for("Sam"), client_for("Rae")
-    add_upload(sam, data_dir)
-    mark_round(rae, "A02")
-    assert rate_too(sam, "A03").status_code == 200
-    assert rate_too(rae, "A02").status_code == 409
-
-
-def test_results_open_to_all_signed_in_and_live(hosted, data_dir):
+def test_results_grouped_open_and_editable(hosted, data_dir):
+    import csv
+    import io
     client_for, _, _ = hosted
     rae, ids, dec = setup_sent(client_for, data_dir)
     rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": dec})
     assert client_for().get("/api/results").status_code == 401
-    assert client_for().get("/api/results.csv").status_code == 401
-    assert len(rae.get("/api/results").json()) == len(ids)
-    sam = client_for("Sam")
-    cid = next(r[0] for r in rows(client_for) if r[1] == "A03")
-    submit(sam, "A03", cid)  # one of two ratings in: already visible
-    row = next(r for r in rae.get("/api/results").json() if r["clip_id"] == cid)
-    assert row["n_valid_raters"] == 1 and row["consensus_emotion"] == "ANG"
-    assert "A03" not in rae.get("/api/results").text
-    assert rae.get("/api/results.csv").text == client_for("Admin").get("/api/export/labels.csv").text
-    assert "winner" not in rae.get("/api/results.csv").text
+    sam, kai = client_for("Sam"), client_for("Kai")
+    submit(sam, "A03", ids[0])
+    raw = client_for("Admin").get("/api/export/labels.csv").text
+
+    def deb():
+        return rae.get("/api/results").json()["debates"][0]
+
+    def table():
+        return list(csv.DictReader(io.StringIO(rae.get("/api/results.csv").text)))
+    d = deb()
+    assert d["debate_id"] == "D001" and sum(len(s["clips"]) for s in d["speakers"]) == len(ids)
+    assert "A03" not in rae.get("/api/results").text  # raters stay unnamed
+
+    # can't act as someone else
+    url = f"/api/results/clips/{ids[0]}"
+    assert sam.put(url, json={"annotator_id": "A02", "removed": True}).status_code == 403
+    # anyone can change or remove a result; raw labels don't change
+    assert kai.put(url, json={"annotator_id": "A04", "emotion": "SAD", "strength": 5}).status_code == 200
+    row = next(r for r in table() if r["clip_id"] == ids[0])
+    assert (row["final_emotion"], row["rater_emotion"], row["edited_by"]) == ("SAD", "ANG", "A04")
+    assert kai.put(url, json={"annotator_id": "A04", "removed": True, "emotion": "SAD"}).status_code == 200
+    assert ids[0] not in [r["clip_id"] for r in table()]
+    assert client_for("Admin").get("/api/export/labels.csv").text == raw
+    assert kai.put(url, json={"annotator_id": "A04"}).status_code == 200
+    assert next(r for r in table() if r["clip_id"] == ids[0])["final_emotion"] == "ANG"
+
+    # verdict, with swapped side names carried to speakers
+    sp = d["speakers"][0]
+    body = {"annotator_id": "A04", "side_a": d["side_b"], "side_b": d["side_a"], "winner": "a"}
+    u = "/api/results/debates/D001"
+    assert kai.put(u, json=body).status_code == 422  # must say how it was decided
+    body["outcome_type"] = "official_judge_decision"
+    assert kai.put(u, json={**body, "result_source_url": "javascript:x"}).status_code == 422
+    assert kai.put(u, json=body).status_code == 200
+    new = deb()
+    assert new["winner"] == d["side_b"]
+    flip = {d["side_a"]: d["side_b"], d["side_b"]: d["side_a"]}
+    got = next(s for s in new["speakers"] if s["speaker_id"] == sp["speaker_id"])
+    assert got["side"] == flip[sp["side"]] and got["result"] == ("won" if got["side"] == new["winner"] else "lost")
+    assert sam.put(f"{u}/speakers/{sp['speaker_id']}", json={
+        "annotator_id": "A03", "label": "Jo", "side": new["side_a"]}).status_code == 200
+    r = next(r for r in table() if r["speaker_id"] == sp["speaker_id"])
+    assert (r["speaker"], r["speaker_result"], r["winner"]) == ("Jo", "won", new["side_a"])
+    # rating screens still never show the verdict
+    for path in (f"/api/clips/{ids[0]}", "/api/assignments/next", "/api/all-clips"):
+        t = sam.get(f"{path}?annotator_id=A03").text
+        assert "winner" not in t and "ANG" not in t.replace('"primary_emotion":"ANG"', "")
 
 
 def test_training_zip(hosted, data_dir):

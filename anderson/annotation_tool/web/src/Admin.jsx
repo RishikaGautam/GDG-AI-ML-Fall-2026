@@ -83,10 +83,6 @@ function ReviewRow({ item, onDone }) {
       <td>{item.reasons.join("; ")}</td>
       <td>
         <div className="row tight">
-          <button className="btn small" disabled={a.busy}
-                  onClick={async () => { if (await a.run(() => api.addRater(item.clip_id), (r) => `Given to ${r.annotator_id}`)) onDone(); }}>
-            Add rater
-          </button>
           <input className="small-input" placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
           <button className="btn small" disabled={a.busy}
                   onClick={async () => { if (await a.run(() => api.flag(item.clip_id, note || null), "Flagged")) onDone(); }}>
@@ -108,8 +104,6 @@ export default function Admin() {
   const [roundReport, setRoundReport] = useState(null);
   const [clipReport, setClipReport] = useState(null);
   const [checkOnly, setCheckOnly] = useState(true);
-  const [raters, setRaters] = useState(2);
-  const [seed, setSeed] = useState(0);
   const [coverage, setCoverage] = useState(null);
   const [latestOnly, setLatestOnly] = useState(false);
 
@@ -117,7 +111,6 @@ export default function Admin() {
   const peopleA = useAction();
   const roundsA = useAction();
   const clipsA = useAction();
-  const assignA = useAction();
   const covA = useAction();
   const dlA = useAction();
 
@@ -214,7 +207,7 @@ export default function Admin() {
           )}
         </Section>
 
-        <Section title="Clips" hint="Short clips for “Rate clips”. Upload clips.csv, then hand them out.">
+        <Section title="Clips" hint="Short clips for “Rate clips”. Upload clips.csv. Kept clips are open to everyone right away.">
           <div className="row">
             <label className="file">
               <input type="file" accept=".csv,text/csv" disabled={clipsA.busy} onChange={async (e) => {
@@ -233,23 +226,6 @@ export default function Admin() {
           </div>
           <Msg state={clipsA.state} />
           {clipReport && <ClipImportReport report={clipReport} />}
-          <div className="divider" />
-          <div className="row">
-            <label className="field inline">
-              <span>Raters per clip</span>
-              <input type="number" min={1} max={10} value={raters} onChange={(e) => setRaters(e.target.value)} className="num" />
-            </label>
-            <label className="field inline">
-              <span>Shuffle seed</span>
-              <input type="number" value={seed} onChange={(e) => setSeed(e.target.value)} className="num" />
-            </label>
-            <button className="btn primary" disabled={assignA.busy} onClick={async () => {
-              const r = await assignA.run(() => api.assign(Number(raters) || null, Number(seed) || 0),
-                (x) => `Handed out ${x.new_assignments} new clip${x.new_assignments === 1 ? "" : "s"}.`);
-              if (r) refresh();
-            }}>Hand out clips</button>
-          </div>
-          <Msg state={assignA.state} />
         </Section>
 
         <Section title="Progress" hint="Clip-rating coverage.">
@@ -260,13 +236,13 @@ export default function Admin() {
               <div className="stats">
                 <Stat n={coverage.clips_total} label="clips" />
                 <Stat n={coverage.clips_with_enough_valid} label={`with ${coverage.raters_per_clip}+ good ratings`} />
-                <Stat n={coverage.clips_under_assigned} label="need more raters" />
+                <Stat n={coverage.clips_under_assigned} label={`have fewer than ${coverage.raters_per_clip} answers`} />
                 <Stat n={coverage.latest_status_counts.uncertain} label="“can't tell”" />
                 <Stat n={coverage.latest_status_counts.unusable} label="“bad audio”" />
               </div>
               <div className="tablewrap">
                 <table>
-                  <thead><tr><th>Person</th><th>Given</th><th>Done</th><th>Skipped</th><th>Left</th></tr></thead>
+                  <thead><tr><th>Person</th><th>Clips</th><th>Done</th><th>Skipped</th><th>Left</th></tr></thead>
                   <tbody>
                     {coverage.per_annotator.map((p) => (
                       <tr key={p.annotator_id}><td>{nameOf(p.annotator_id)}</td><td>{p.assigned}</td><td>{p.complete}</td><td>{p.skipped}</td><td>{p.pending}</td></tr>
@@ -305,7 +281,7 @@ export default function Admin() {
             <label className="check"><input type="checkbox" checked={latestOnly} onChange={(e) => setLatestOnly(e.target.checked)} /> latest version only</label>
           </div>
           <div className="row">
-            <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/labels.csv", "labels.csv"))}>Combined labels (labels.csv)</button>
+            <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/labels.csv", "labels.csv"))}>Raters' answers combined (labels.csv)</button>
             <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/assignment_status.csv", "assignment_status.csv"))}>Who has what (assignment_status.csv)</button>
             <button className="btn" onClick={() => dlA.run(() => downloadExport("/api/export/speaker_segments.csv", "speaker_segments.csv"))}>Speaker sections (speaker_segments.csv)</button>
           </div>

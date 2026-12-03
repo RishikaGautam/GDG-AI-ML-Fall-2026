@@ -143,13 +143,9 @@ def build_router(settings, get_conn, require_admin, require_annotator) -> APIRou
         segs = [dict(x) for x in conn.execute(
             "SELECT id, kind, speaker_id, start_sec, end_sec, annotator_id FROM segments "
             "WHERE round_id = ? ORDER BY start_sec", (round_id,))]
-        up = conn.execute("SELECT created_by FROM recordings WHERE debate_id = ?", (round_id,)).fetchone()
-        vol = conn.execute("SELECT annotator_id FROM round_volunteers WHERE round_id = ?",
-                           (round_id,)).fetchone()
         return {"round_id": r["round_id"], "title": r["title"], "duration_sec": r["duration_sec"],
                 "side_a": r["side_a"], "side_b": r["side_b"], "status": r["status"],
-                "claimed_by": r["claimed_by"], "uploaded_by": up[0] if up else None,
-                "volunteer": vol[0] if vol else None, "speakers": speakers, "segments": segs,
+                "claimed_by": r["claimed_by"], "speakers": speakers, "segments": segs,
                 "audio_url": f"/api/rounds/{round_id}/audio"}
 
     def check_segment(conn, r, body: SegmentIn, exclude_id=None):

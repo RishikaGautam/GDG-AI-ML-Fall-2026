@@ -9,8 +9,8 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 
-from . import aggregate, auth, recordings, rounds, training
-from .assign import AssignmentError, add_rater, assign_all, next_assignment
+from . import aggregate, auth, recordings, results, rounds, training
+from .assign import assign_all, next_assignment, open_clips
 from .config import EMOTION_NAMES, EMOTIONS, STRENGTH_ANCHORS, Settings, settings_from_env
 from .db import annotation_id, connect, init_db, parse_annotation_id, utcnow
 from .importer import import_manifest, resolve_audio
@@ -54,7 +54,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         row = conn.execute("SELECT * FROM assignments WHERE clip_id = ? AND annotator_id = ?",
                            (clip_id, annotator_id)).fetchone()
         if row is None:
-            raise HTTPException(404, "clip is not assigned to this annotator")
+            # Every kept clip is open to everyone: add any that are missing, then look again.
+            assign_all(conn, only=annotator_id)
+            row = conn.execute("SELECT * FROM assignments WHERE clip_id = ? AND annotator_id = ?",
+                               (clip_id, annotator_id)).fetchone()
+        if row is None:
+            raise HTTPException(404, "unknown clip")
         return row
 
     def latest_own(conn, clip_id, annotator_id) -> AnnotationOut | None:
@@ -68,12 +73,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             (clip_id,)).fetchone()
         idx = conn.execute("SELECT COUNT(*) FROM assignments WHERE annotator_id = ? "
                            "AND queue_pos <= ?", (annotator_id, a["queue_pos"])).fetchone()[0]
+        n = conn.execute("SELECT COUNT(*) FROM assignments WHERE clip_id = ? AND status = 'complete'",
+                         (clip_id,)).fetchone()[0]
         return ClipView(
             clip_id=clip_id,
             speaker_id=clip["speaker_id"] if settings.show_speaker_id else None,
             duration_sec=clip["duration_sec"],
             audio_url=f"/api/clips/{quote(clip_id)}/audio?annotator_id={quote(annotator_id)}",
-            queue_index=idx, assignment_status=a["status"],
+            queue_index=idx, n_answers=n, goal=settings.raters_per_clip, assignment_status=a["status"],
             my_annotation=latest_own(conn, clip_id, annotator_id))
 
     def insert_annotation(conn, clip_id, body: RatingFields, version: int) -> AnnotationOut:
@@ -87,8 +94,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                      body.strength, body.status, body.reason, body.notes, utcnow(), version))
                 done = conn.execute("UPDATE assignments SET status = 'complete' WHERE clip_id = ? "
                                     "AND annotator_id = ?", (clip_id, body.annotator_id))
-                if done.rowcount == 0:  # swapped to another rater meanwhile: roll back
-                    raise HTTPException(404, "clip is not assigned to this annotator")
+                if done.rowcount == 0:  # clip was un-kept meanwhile: roll back
+                    raise HTTPException(404, "this clip was taken out")
         except sqlite3.IntegrityError as e:
             raise HTTPException(409, f"conflicting submission: {e}") from e
         r = conn.execute("SELECT * FROM annotations WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -107,24 +114,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/progress", response_model=Progress)
     def progress(annotator_id: str, conn=Depends(get_conn)):
         require_annotator(conn, annotator_id)
+        assign_all(conn, only=annotator_id)
+        needed = sum(r["answers"] < settings.raters_per_clip for r in open_clips(conn, annotator_id))
         counts = dict(conn.execute("SELECT status, COUNT(*) FROM assignments "
                                    "WHERE annotator_id = ? GROUP BY status", (annotator_id,)))
         return Progress(annotator_id=annotator_id, assigned=sum(counts.values()),
                         complete=counts.get("complete", 0), skipped=counts.get("skipped", 0),
-                        pending=counts.get("pending", 0))
+                        pending=counts.get("pending", 0), needed=needed)
 
     @app.get("/api/assignments")
     def my_queue(annotator_id: str, conn=Depends(get_conn)):
         """Own queue in order (clip_id + status only), used for Previous/Next navigation."""
         require_annotator(conn, annotator_id)
+        assign_all(conn, only=annotator_id)
         rows = conn.execute("SELECT clip_id, status FROM assignments WHERE annotator_id = ? "
                             "ORDER BY queue_pos", (annotator_id,)).fetchall()
         return [{"clip_id": r[0], "status": r[1]} for r in rows]
 
+    @app.get("/api/all-clips")
+    def all_clips(annotator_id: str, conn=Depends(get_conn)):
+        """Every kept clip, with this person's status. No labels or verdicts."""
+        require_annotator(conn, annotator_id)
+        assign_all(conn, only=annotator_id)
+        return [dict(r) for r in conn.execute(
+            "SELECT c.clip_id, c.debate_id, c.start_sec, c.end_sec, a.status, (SELECT COUNT(*) FROM assignments b WHERE b.clip_id = c.clip_id "
+            "AND b.status = 'complete') AS answers FROM clips c JOIN assignments a ON "
+            "a.clip_id = c.clip_id AND a.annotator_id = ? "
+            "WHERE c.qc_status = 'approved' ORDER BY c.debate_id, c.start_sec, c.clip_id", (annotator_id,))]
+
     @app.get("/api/assignments/next")
     def next_clip(annotator_id: str, conn=Depends(get_conn)):
         require_annotator(conn, annotator_id)
-        cid = next_assignment(conn, annotator_id)
+        assign_all(conn, only=annotator_id)
+        cid = next_assignment(conn, annotator_id, settings.raters_per_clip)
         return {"done": cid is None, "clip": clip_view(conn, cid, annotator_id) if cid else None}
 
     @app.post("/api/assignments/skip")
@@ -217,17 +239,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/admin/assign", dependencies=admin)
     def run_assign(body: AssignIn, conn=Depends(get_conn)):
-        try:
-            return assign_all(conn, body.raters_per_clip or settings.raters_per_clip, body.seed)
-        except AssignmentError as e:
-            raise HTTPException(400, str(e)) from e
-
-    @app.post("/api/admin/clips/{clip_id}/add-rater", dependencies=admin)
-    def extra_rater(clip_id: str, conn=Depends(get_conn)):
-        try:
-            return {"clip_id": clip_id, "annotator_id": add_rater(conn, clip_id)}
-        except AssignmentError as e:
-            raise HTTPException(400, str(e)) from e
+        return assign_all(conn, seed=body.seed)
 
     @app.post("/api/admin/clips/{clip_id}/flag", dependencies=admin)
     def flag(clip_id: str, body: FlagIn, conn=Depends(get_conn)):
@@ -256,15 +268,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         review = [{"clip_id": row["clip_id"], "n_valid_raters": row["n_valid_raters"],
                    "n_unusable": row["n_unusable"], "reasons": reasons}
                   for row, reasons in labels
-                  if reasons and done.get(row["clip_id"], (0, 0))[1] >= 1
-                  and done[row["clip_id"]][0] == done[row["clip_id"]][1]]
+                  if reasons and (done.get(row["clip_id"], (0, 0))[1] or 0) >= 1
+                  and done[row["clip_id"]][1] >= k]
         status_counts = {"valid": 0, "uncertain": 0, "unusable": 0}
         for r in aggregate.latest_annotations(conn):
             status_counts[r["status"]] += 1
         return {
             "raters_per_clip": k,
             "clips_total": len(labels),
-            "clips_under_assigned": sum(1 for row, _ in labels if done.get(row["clip_id"], (0, 0))[0] < k),
+            "clips_under_assigned": sum(1 for row, _ in labels if (done.get(row["clip_id"], (0, 0))[1] or 0) < k),
             "clips_with_enough_valid": sum(1 for row, _ in labels if row["n_valid_raters"] >= k),
             "latest_status_counts": status_counts,
             "per_annotator": sorted(per_ann.values(), key=lambda d: d["annotator_id"]),
@@ -283,16 +295,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/export/labels.csv", dependencies=admin)
     def export_labels(conn=Depends(get_conn)):
-        rows = [row for row, _ in aggregate.label_rows(conn)]
-        return csv_response(aggregate.to_csv(rows, aggregate.LABEL_HEADERS), "labels.csv")
-
-    # Combined labels for everyone signed in (team decision: always available, all kept clips).
-    @app.get("/api/results")
-    def results(conn=Depends(get_conn)):
-        return [{**row, "review_reasons": why} for row, why in aggregate.label_rows(conn)]
-
-    @app.get("/api/results.csv")
-    def results_csv(conn=Depends(get_conn)):
         rows = [row for row, _ in aggregate.label_rows(conn)]
         return csv_response(aggregate.to_csv(rows, aggregate.LABEL_HEADERS), "labels.csv")
 
@@ -332,6 +334,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     jobs = recordings.Jobs(settings)
     app.state.jobs = jobs
     app.include_router(recordings.build_router(settings, get_conn, require_admin, require_annotator, jobs))
+    app.include_router(results.build_router(settings, get_conn, require_annotator))
     app.include_router(rounds.build_router(settings, get_conn, require_admin, require_annotator))
     jobs.resume()
 

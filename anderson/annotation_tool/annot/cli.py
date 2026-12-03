@@ -5,7 +5,7 @@
     python -m annot.cli add-annotators A01 A02 A03        # local dev without sign-in
     python -m annot.cli import data/clips.csv [--dry-run]
     python -m annot.cli import-rounds data/rounds.csv
-    python -m annot.cli assign [--raters 2] [--seed 0]
+    python -m annot.cli assign [--seed 0]
     python -m annot.cli export out/
 Uses ANNOT_DB / ANNOT_DATA_DIR like the server.
 """
@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 
 from . import aggregate
-from .assign import add_rater, assign_all
+from .assign import assign_all
 from .config import settings_from_env
 from .db import connect, init_db, utcnow
 from .importer import import_manifest
@@ -28,8 +28,7 @@ def main():
     p = sub.add_parser("add-annotators"); p.add_argument("ids", nargs="+")
     p = sub.add_parser("import"); p.add_argument("csv"); p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("import-rounds"); p.add_argument("csv")
-    p = sub.add_parser("assign"); p.add_argument("--raters", type=int); p.add_argument("--seed", type=int, default=0)
-    p = sub.add_parser("add-rater"); p.add_argument("clip_id")
+    p = sub.add_parser("assign"); p.add_argument("--seed", type=int, default=0)
     p = sub.add_parser("export"); p.add_argument("out_dir")
     p = sub.add_parser("backup"); p.add_argument("--dir", default=None)
     args = ap.parse_args()
@@ -70,9 +69,7 @@ def main():
             for r in rep["rows"]:
                 print(f"row {r['row']} {r['round_id']} [{r['outcome']}]", "; ".join(r["errors"]))
         elif args.cmd == "assign":
-            print(json.dumps(assign_all(conn, args.raters or s.raters_per_clip, args.seed), indent=2))
-        elif args.cmd == "add-rater":
-            print("assigned", add_rater(conn, args.clip_id))
+            print(json.dumps(assign_all(conn, seed=args.seed), indent=2))
         elif args.cmd == "backup":
             import sqlite3
             from datetime import datetime

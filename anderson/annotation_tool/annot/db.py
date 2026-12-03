@@ -137,10 +137,26 @@ CREATE TABLE IF NOT EXISTS debates (
     outcome_confidence TEXT NOT NULL DEFAULT 'unknown'
 );
 
--- The marker or uploader who chose to be one of the raters for a round's clips.
-CREATE TABLE IF NOT EXISTS round_volunteers (
-    round_id     TEXT PRIMARY KEY REFERENCES rounds(round_id),
+-- Team edits to results. Append-only: the latest row per clip is in effect.
+CREATE TABLE IF NOT EXISTS result_edits (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    clip_id      TEXT NOT NULL REFERENCES clips(clip_id),
+    removed      INTEGER NOT NULL DEFAULT 0,
+    emotion      TEXT,
+    strength     INTEGER CHECK (strength IS NULL OR strength BETWEEN 1 AND 5),
+    note         TEXT,
     annotator_id TEXT NOT NULL REFERENCES annotators(annotator_id),
+    created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_result_edits ON result_edits(clip_id, id);
+
+-- Old values of edited debates/speakers.
+CREATE TABLE IF NOT EXISTS edit_log (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind         TEXT NOT NULL,
+    target       TEXT NOT NULL,
+    old_values   TEXT NOT NULL,
+    annotator_id TEXT NOT NULL,
     created_at   TEXT NOT NULL
 );
 

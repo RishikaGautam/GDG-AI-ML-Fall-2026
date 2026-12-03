@@ -56,9 +56,9 @@ export default function Home() {
             <p>Listen to short clips and say what emotion you hear.</p>
             <div className="task-foot">
               {progress ? (
-                progress.assigned === 0 ? <span className="muted">No clips for you yet</span> : (
+                progress.assigned === 0 ? <span className="muted">No clips yet</span> : (
                   <>
-                    <span>{progress.complete} of {progress.assigned} done</span>
+                    <span>You rated {progress.complete} of {progress.assigned}{progress.needed ? ` · ${progress.needed} still need ratings` : ""}</span>
                     <div className="bar"><div style={{ width: `${ratePct}%` }} /></div>
                   </>
                 )
@@ -66,7 +66,8 @@ export default function Home() {
             </div>
           </a>
         </div>
-        <p className="admin-link"><a href="#/results">Results: emotion labels so far →</a></p>
+        <p className="admin-link"><a href="#/clips">All clips: pick any clip to rate →</a></p>
+        <p className="admin-link"><a href="#/results">Results: by debate and speaker →</a></p>
         {isAdmin() && (
           <p className="admin-link"><a href="#/admin">Admin: people, recordings and downloads →</a></p>
         )}

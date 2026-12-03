@@ -83,6 +83,8 @@ class ClipView(BaseModel):
     audio_url: str
     queue_index: int          # 1-based position in this annotator's queue
     assignment_status: str
+    n_answers: int = 0        # how many people have answered (no labels)
+    goal: int = 2
     my_annotation: Optional[AnnotationOut]
 
 
@@ -92,6 +94,7 @@ class Progress(BaseModel):
     complete: int
     skipped: int
     pending: int
+    needed: int = 0           # unrated by me and still below the goal
 
 
 class SkipIn(BaseModel):

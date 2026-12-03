@@ -179,7 +179,7 @@ def test_no_leakage_in_clip_views(seeded):
             assert bad not in r.text, (bad, r.text)
     view = responses[1].json()
     assert set(view) == {"clip_id", "speaker_id", "duration_sec", "audio_url", "queue_index",
-                         "assignment_status", "my_annotation"}
+                         "assignment_status", "my_annotation", "n_answers", "goal"}
     assert view["speaker_id"] is None and view["my_annotation"] is None
     nxt = responses[0].json()
     assert set(nxt) == {"done", "clip"} and set(nxt["clip"]) == set(view)

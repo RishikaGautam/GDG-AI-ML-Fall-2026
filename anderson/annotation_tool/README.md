@@ -7,7 +7,7 @@ they mark the clip `uncertain` or `unusable`. The tool exports `annotations.csv`
 
 ```
 rounds (../pipeline/ingest.py) → Mark who's speaking → speaker_segments.csv → ../pipeline/make_clips.py
-  → clips.csv → import → assign (≥2 raters/clip) → Rate clips → labels.csv → tyler/ model eval
+  → clips.csv → import → Rate clips (open to everyone, goal ≥2 raters/clip) → labels.csv → tyler/ model eval
 ```
 See [../pipeline/](../pipeline/) for getting recordings in.
 
@@ -19,18 +19,21 @@ Flow on the site:
 2. **Mark who's speaking:** mark speaker turns on the full round, then press "I'm done". The
    server cuts 3–5 s clips at pauses.
 3. **Check the clips:** the person who marked the round keeps or throws out each clip. Kept
-   clips go to raters automatically. The marker isn't given their own round's clips while
-   other raters are free.
-4. **Rate clips:** blind ratings, each clip from ≥2 people.
+   clips are open to everyone right away, the marker included.
+4. **Rate clips:** blind ratings, clips with fewer than 2 answers come first, but
+   anyone can rate any clip (also from **All clips**).
+5. **Results:** grouped by debate and speaker. Anyone can enter the winner, change a result or
+   remove a clip. Raters' original answers are kept; edits are stored separately.
 
 ## Layout
 | Path | What |
 |---|---|
 | `annot/app.py` | FastAPI API, spec §7 endpoints; also serves `web/dist` once built |
 | `annot/importer.py` | `clips.csv` validation and import, with a per-row report |
-| `annot/assign.py` | Balanced assignment and shuffled per-annotator queues |
+| `annot/assign.py` | Shuffled per-person queues over all kept clips |
 | `annot/rounds.py` | Speaker-turn marking on full rounds (claim, speakers, sections, export) |
 | `annot/aggregate.py` | Soft labels (primary 2/3, secondary 1/3), mean strength, flags, CSV export |
+| `annot/results.py` | Results by debate/speaker, verdicts, team edits, `results.csv` |
 | `annot/db.py` | SQLite schema; DB triggers make annotation rows immutable (revisions = new version) |
 | `annot/auth.py` | Access codes, sessions, per-request identity and admin checks |
 | `annot/recordings.py` | People admin, Add-a-recording jobs, auto clip cutting and review |
@@ -61,13 +64,13 @@ Env vars:
 - `ANNOT_AUTH`: default `1` (access codes required). Set `0` only for local development.
 - `ANNOT_ADMIN_TOKEN`: set this for anything beyond your own machine. Admin and export calls
   then need the `X-Admin-Token` header.
-- `ANNOT_RATERS_PER_CLIP`: default 2.
+- `ANNOT_RATERS_PER_CLIP`: goal per clip, not a limit. Default 2.
 - `ANNOT_SHOW_SPEAKER=1`: shows the anonymous `speaker_id`. It is off by default, to reduce bias.
 
 Export: `python -m annot.cli export exports/`, or use the buttons on the admin page.
 
 ## Rules the code enforces
-- Annotators see only the clip ID and the audio. They never see debate, side, source,
+- The rating screen shows only the clip ID and the audio (plus how many have answered), never debate, side, source,
   transcript, outcome, model output or other annotators' ratings.
 - `valid` needs a primary emotion and a strength. The secondary emotion must differ from the
   primary. `unusable` needs a reason and blank labels.

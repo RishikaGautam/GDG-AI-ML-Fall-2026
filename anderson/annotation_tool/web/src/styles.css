@@ -483,3 +483,8 @@ tr.inactive td { color: var(--muted); }
   .clip-reasons { grid-column: 1 / -1; }
 }
 .app > main.review { flex: 1; }
+
+/* results */
+.result-debate { margin-top: 18px; }
+.result-speaker { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+.result-debate .panel .field input, .result-debate .panel .field select { min-width: 150px; }

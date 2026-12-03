@@ -188,7 +188,7 @@ def test_export_deterministic_sorted(seeded):
     assert lab == sorted(lab) == [f"C000{i}" for i in range(1, 6)]
     ann = list(csv.DictReader(io.StringIO(outs["annotations.csv"])))
     keys = [(r["clip_id"], r["annotator_id"], int(r["version"])) for r in ann]
-    assert keys == sorted(keys) and len(keys) == 10
+    assert keys == sorted(keys) and len(keys) == 15
     st = [tuple(l.split(",")[:2]) for l in outs["assignment_status.csv"].splitlines()[1:]]
     assert st == sorted(st)
 
@@ -239,11 +239,11 @@ def test_coverage_shape(seeded):
                         "clips_with_enough_valid", "latest_status_counts", "per_annotator",
                         "needs_review", "flags"}
     assert cov["raters_per_clip"] == 2 and cov["clips_total"] == 3
-    assert cov["clips_under_assigned"] == 0 and cov["clips_with_enough_valid"] == 0
+    assert cov["clips_under_assigned"] == 3 and cov["clips_with_enough_valid"] == 0
     assert cov["latest_status_counts"] == {"valid": 1, "uncertain": 0, "unusable": 0}
     pa = cov["per_annotator"]
     assert [p["annotator_id"] for p in pa] == ["A01", "A02", "A03"]
-    assert sum(p["assigned"] for p in pa) == 6
+    assert sum(p["assigned"] for p in pa) == 9
     assert all(p["assigned"] == p["pending"] + p["skipped"] + p["complete"] for p in pa)
     assert pa[0]["complete"] == 1
     assert cov["flags"][0]["clip_id"] == "C0001" and cov["flags"][0]["note"] == "check"

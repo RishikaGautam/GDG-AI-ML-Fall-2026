@@ -164,9 +164,12 @@ export const api = {
   roundClips: (id, a) => request(`/api/rounds/${q(id)}/clips?annotator_id=${q(a)}`),
   reviewClips: (id, annotator_id, decisions) =>
     request(`/api/rounds/${q(id)}/clips/review`, post({ annotator_id, decisions })),
-  rateToo: (id, annotator_id, rate) =>
-    request(`/api/rounds/${q(id)}/rate-too`, post({ annotator_id, rate })),
   results: () => request("/api/results"),
+  editClip: (id, body) => request(`/api/results/clips/${q(id)}`, { method: "PUT", body }),
+  editDebate: (id, body) => request(`/api/results/debates/${q(id)}`, { method: "PUT", body }),
+  editSpeaker: (id, sp, body) =>
+    request(`/api/results/debates/${q(id)}/speakers/${q(sp)}`, { method: "PUT", body }),
+  allClips: (a) => request(`/api/all-clips?annotator_id=${q(a)}`),
   makeClips: (id, annotator_id) => request(`/api/rounds/${q(id)}/make-clips`, post({ annotator_id })),
 
   // recordings
@@ -195,10 +198,7 @@ export const api = {
       method: "POST", body: csvText, admin: true, headers: { "Content-Type": "text/csv" },
     }),
   releaseRound: (id) => request(`/api/admin/rounds/${q(id)}/release`, { method: "POST", admin: true }),
-  assign: (raters_per_clip, seed) =>
-    request("/api/admin/assign", { ...post({ raters_per_clip, seed }), admin: true }),
   coverage: () => request("/api/admin/coverage", { admin: true }),
-  addRater: (id) => request(`/api/admin/clips/${q(id)}/add-rater`, { method: "POST", admin: true }),
   flag: (id, note) => request(`/api/admin/clips/${q(id)}/flag`, { ...post({ note }), admin: true }),
 };
 

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getAnnotator, isAdmin } from "./api.js";
-import RateToo from "./RateToo.jsx";
 import { TopBar } from "./Layout.jsx";
 import { fmtPrecise, isTypingTarget } from "./util.js";
 
@@ -41,12 +40,12 @@ export default function ClipReview({ roundId }) {
       if (r.status === "done" && (r.claimed_by === me || isAdmin())) {
         const list = await api.roundClips(roundId, me);
         setClips(list);
-        // Drop saved choices that no longer apply (clips re-cut, or already with raters).
+        // Drop saved choices that no longer apply (clips re-cut, or already rated).
         setLocal((d) => {
           const ids = new Map(list.map((c) => [c.clip_id, c]));
           const next = Object.fromEntries(Object.entries(d).filter(([k, v]) => {
             const c = ids.get(k);
-            return c && !(c.n_assigned > 0) && !(c.qc_status === v.qc_status && (c.qc_reason || "") === (v.reason || ""));
+            return c && !(c.n_rated > 0) && !(c.qc_status === v.qc_status && (c.qc_reason || "") === (v.reason || ""));
           }));
           return next;
         });
@@ -61,7 +60,7 @@ export default function ClipReview({ roundId }) {
 
   const statusOf = (c) => local[c.clip_id]?.qc_status ?? c.qc_status;
   const reasonOf = (c) => (local[c.clip_id] ? local[c.clip_id].reason : c.qc_reason) || "";
-  const locked = (c) => c.n_assigned > 0;
+  const locked = (c) => c.n_rated > 0;
   const changed = Object.keys(local).length;
 
   useEffect(() => {
@@ -88,7 +87,7 @@ export default function ClipReview({ roundId }) {
   // ------------------------------------------------------------ decisions
   function decide(c, qc_status, reason = null) {
     if (locked(c) && qc_status !== "approved") {
-      setError("That clip is already with raters, so it has to stay kept.");
+      setError("That clip is already rated, so it has to stay kept. You can remove it on the Results page.");
       return;
     }
     setError("");
@@ -139,11 +138,10 @@ export default function ClipReview({ roundId }) {
     const all = { ...local, ...extra };
     let decisions = Object.entries(all).map(([clip_id, v]) => ({ clip_id, qc_status: v.qc_status, reason: v.reason || null }));
     if (!decisions.length) {
-      // Nothing changed: re-send the kept clips so any that weren't handed out yet go out now.
+      // Nothing changed: re-send the kept clips so any reach everyone.
       decisions = clips.filter((c) => c.qc_status === "approved").map((c) => ({ clip_id: c.clip_id, qc_status: "approved", reason: null }));
     }
     if (!decisions.length) { setError("Keep at least one clip first."); return; }
-    const before = new Set(clips.filter(locked).map((c) => c.clip_id));
     setBusy(true);
     setError("");
     setDone("");
@@ -152,13 +150,8 @@ export default function ClipReview({ roundId }) {
       setLocal({});
       const list = await api.roundClips(roundId, me);
       setClips(list);
-      const sent = list.filter((c) => locked(c) && !before.has(c.clip_id)).length;
-      const waiting = list.filter((c) => c.qc_status === "approved" && !locked(c)).length;
-      if (waiting > 0) {
-        setDone(`Saved. ${sent ? `Sent ${sent} clip${sent === 1 ? "" : "s"} to raters. ` : ""}${waiting} kept clip${waiting === 1 ? " is" : "s are"} waiting for raters — there aren't enough people signed up yet. An admin can hand them out later.`);
-      } else {
-        setDone(sent ? `Sent ${sent} clip${sent === 1 ? "" : "s"} to raters. Thank you!` : "Saved.");
-      }
+      const n = list.filter((c) => c.qc_status === "approved").length;
+      setDone(`Saved. ${n} kept clip${n === 1 ? " is" : "s are"} ready for everyone to rate.`);
     } catch (e) {
       setError(e.message);
       if (e.status === 409) load();
@@ -169,7 +162,7 @@ export default function ClipReview({ roundId }) {
 
   function keepAllRemaining() {
     const pending = clips.filter((c) => statusOf(c) === "pending");
-    if (!window.confirm(`Keep all ${pending.length} clips you haven't checked and send every kept clip to raters?`)) return;
+    if (!window.confirm(`Keep all ${pending.length} clips you haven't checked and open them for everyone to rate?`)) return;
     const extra = Object.fromEntries(pending.map((c) => [c.clip_id, { qc_status: "approved", reason: null }]));
     setLocal((d) => ({ ...d, ...extra }));
     send(extra);
@@ -228,7 +221,7 @@ export default function ClipReview({ roundId }) {
   const tossed = clips.filter((c) => statusOf(c) === "rejected").length;
   const unchecked = clips.length - kept - tossed;
   const withRaters = clips.filter(locked).length;
-  const anyToSend = changed > 0 || clips.some((c) => c.qc_status === "approved" && !locked(c));
+  const anyToSend = changed > 0;
 
   return (
     <div className="app">
@@ -241,7 +234,6 @@ export default function ClipReview({ roundId }) {
           Emotions are rated later, under Rate clips.
         </p>
 
-        <RateToo round={round} me={me} onChange={load} />
         {loadError && <div className="alert error">{loadError}</div>}
         {clips.length === 0 && (
           <div className="empty stack center">
@@ -283,7 +275,7 @@ export default function ClipReview({ roundId }) {
                     </div>
                     <div className="clip-actions">
                       {isLocked ? (
-                        <span className="pill done" title="Raters already have this clip">Kept · with raters</span>
+                        <span className="pill done" title="Someone already rated this clip">Kept · rated</span>
                       ) : (
                         <div className="toggle" role="group" aria-label="Keep or throw out">
                           <button className={st === "approved" ? "on keep" : ""} aria-pressed={st === "approved"}
@@ -316,7 +308,7 @@ export default function ClipReview({ roundId }) {
             <div className="review-tools">
               <span className="muted small">Something wrong with the clips?</span>
               <button className="linklike small" disabled={busy || withRaters > 0} onClick={recut}
-                      title={withRaters ? "Some clips are already with raters" : ""}>
+                      title={withRaters ? "Some clips are already rated" : ""}>
                 Cut clips again
               </button>
             </div>
@@ -332,14 +324,14 @@ export default function ClipReview({ roundId }) {
           <div className="sticky-inner">
             <span className="counts">
               <b>{kept}</b> kept · <b>{tossed}</b> thrown out · <b>{unchecked}</b> not checked
-              {withRaters > 0 && <span className="muted"> · {withRaters} with raters</span>}
+              {withRaters > 0 && <span className="muted"> · {withRaters} already rated</span>}
             </span>
             <span className="row">
               {unchecked > 0 && (
                 <button className="btn" disabled={busy} onClick={keepAllRemaining}>Keep all remaining</button>
               )}
               <button className="btn primary" disabled={busy || !anyToSend} onClick={() => send()}>
-                {busy ? "Sending…" : "Send kept clips to raters"}
+                {busy ? "Saving…" : "Save choices"}
               </button>
             </span>
           </div>

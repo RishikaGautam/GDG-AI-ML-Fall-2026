@@ -75,7 +75,7 @@ The ratings in the database are the part that can't be recreated.
 - The database and audio live in the Docker volume `debatelens-data`. Rebuilding or updating
   keeps them. `docker compose down -v` **deletes them**; never use `-v`.
 - Only Caddy is exposed to the internet. The app container isn't reachable directly.
-- Every API call checks the signed-in person. Admin pages need an admin account. Raters never
-  see debate results, other people's ratings or model output.
+- Every API call checks the signed-in person. Admin pages need an admin account. The rating
+  screen never shows debate results or other people's ratings; the Results page does.
 - Audio is only served to signed-in teammates. Don't make the site public: we don't have
   redistribution rights for most recordings.

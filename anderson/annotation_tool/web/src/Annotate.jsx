@@ -48,7 +48,7 @@ function missing(f) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-export default function Annotate() {
+export default function Annotate({ clipId = null }) {
   const me = getAnnotator();
   const [anchors, setAnchors] = useState(null);
   const [clip, setClip] = useState(null);
@@ -118,8 +118,8 @@ export default function Annotate() {
 
   useEffect(() => {
     api.meta().then((m) => setAnchors(m.strength_anchors)).catch((e) => setLoadError(e.message));
-    loadNext();
-  }, [loadNext]);
+    if (clipId) loadClip(clipId); else loadNext();
+  }, [clipId, loadClip, loadNext]);
 
   // Autoplay each new clip.
   useEffect(() => {
@@ -255,14 +255,13 @@ export default function Annotate() {
             {progress?.assigned !== 0 && <div className="done-check" aria-hidden>✓</div>}
             {progress?.assigned === 0 ? (
               <>
-                <h1>No clips for you yet</h1>
-                <p className="muted">Clips from a recording you marked go to other people first. To rate them
-                  yourself, open that recording's “Check the clips” page and tick “I want to rate these clips too”.</p>
+                <h1>No clips yet</h1>
+                <p className="muted">Clips show up here once someone keeps them on “Check the clips”.</p>
               </>
             ) : (
               <>
                 <h1>All done — thank you!</h1>
-                <p className="muted">Every clip you were given is saved. You can still go back and change an answer.</p>
+                <p className="muted">You've rated every clip. You can still go back and change an answer.</p>
               </>
             )}
             <div className="row center">
@@ -291,6 +290,7 @@ export default function Annotate() {
           <span className="muted small">
             {clip ? `Clip ${clip.queue_index} of ${queue.length}` : loading ? "Loading…" : ""}
             {clip?.my_annotation && " · you already answered this one — saving will update it"}
+            {clip && !clip.my_annotation && clip.n_answers >= clip.goal && ` · already has ${clip.n_answers} answers; yours still helps`}
             {clip?.assignment_status === "skipped" && !clip.my_annotation && " · skipped earlier"}
           </span>
           {saved && <span className="saved-toast">✓ {saved}</span>}

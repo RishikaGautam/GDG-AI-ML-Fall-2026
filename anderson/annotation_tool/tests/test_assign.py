@@ -1,7 +1,7 @@
 import pytest
-from conftest import make_wav, manifest, row
+from conftest import make_wav, manifest, row, valid
 
-from annot.assign import AssignmentError, add_rater, assign_all, next_assignment
+from annot.assign import assign_all, next_assignment
 from annot.db import connect, init_db, utcnow
 from annot.importer import import_manifest
 
@@ -33,77 +33,51 @@ def per_clip(conn):
     return out
 
 
-def loads(conn):
-    return {r[0]: r[1] for r in conn.execute(
-        "SELECT annotator_id, COUNT(*) FROM assignments GROUP BY annotator_id")}
-
-
-def test_two_distinct_and_balanced(setup):
+def test_everyone_gets_every_clip(setup):
     conn = setup(10, ["A01", "A02", "A03"])
-    res = assign_all(conn, 2)
-    assert res["new_assignments"] == 20
-    pc = per_clip(conn)
-    assert len(pc) == 10
-    assert all(len(v) == 2 and len(set(v)) == 2 for v in pc.values())
-    ld = loads(conn)
-    assert set(ld) == {"A01", "A02", "A03"}
-    assert max(ld.values()) - min(ld.values()) <= 1
+    assert assign_all(conn)["new_assignments"] == 30
+    assert all(sorted(v) == ["A01", "A02", "A03"] for v in per_clip(conn).values())
+    assert assign_all(conn)["new_assignments"] == 0
 
 
-def test_balanced_many_annotators(setup):
-    conn = setup(13, [f"A{i:02d}" for i in range(1, 6)])
-    assign_all(conn, 2)
-    ld = loads(conn)
-    assert sum(ld.values()) == 26 and max(ld.values()) - min(ld.values()) <= 1
-
-
-def test_idempotent(setup):
-    conn = setup(6, ["A01", "A02", "A03"])
-    assign_all(conn, 2)
-    before = sorted(map(tuple, conn.execute("SELECT clip_id, annotator_id, queue_pos FROM assignments")))
-    res = assign_all(conn, 2)
-    assert res["new_assignments"] == 0
-    after = sorted(map(tuple, conn.execute("SELECT clip_id, annotator_id, queue_pos FROM assignments")))
-    assert before == after
-
-
-def test_too_few_annotators(setup):
+def test_one_person_is_enough(setup):
     conn = setup(3, ["A01"])
-    with pytest.raises(AssignmentError):
-        assign_all(conn, 2)
+    assert assign_all(conn)["new_assignments"] == 3
 
 
-def test_too_few_annotators_endpoint(client, data_dir):
-    make_wav(data_dir / "clips/C0001.wav")
-    client.post("/api/import-clips", content=manifest(row("C0001")))
-    client.post("/api/admin/annotators", json={"annotator_ids": ["A01"]})
-    r = client.post("/api/admin/assign", json={})
-    assert r.status_code == 400
+def test_next_serves_clips_below_goal_first(seeded):
+    c = seeded(n=3, annotators=("A01", "A02", "A03"))
+    for a in ("A01", "A02"):
+        c.post("/api/annotations", json=valid("C0001", a))
+    c.post("/api/annotations", json=valid("C0002", "A01"))
+    p = {"annotator_id": "A03"}
+    assert c.get("/api/progress", params=p).json()["needed"] == 2
+    order = []
+    while not (r := c.get("/api/assignments/next", params=p).json())["done"]:
+        order.append(r["clip"]["clip_id"])
+        c.post("/api/annotations", json=valid(order[-1], "A03"))
+    assert order == ["C0003", "C0002", "C0001"]  # the full one is still offered, last
 
 
-def test_add_rater(setup):
-    conn = setup(4, ["A01", "A02", "A03"])
-    assign_all(conn, 2)
-    have = set(per_clip(conn)["C0001"])
-    pick = add_rater(conn, "C0001")
-    assert pick not in have
-    assert len(set(per_clip(conn)["C0001"])) == 3
-    with pytest.raises(AssignmentError):
-        add_rater(conn, "C0001")  # all 3 already assigned
-    with pytest.raises(AssignmentError):
-        add_rater(conn, "NOPE")
+def test_next_skips_removed_clips(seeded):
+    c = seeded(n=2)
+    c.put("/api/results/clips/C0001", json={"annotator_id": "A01", "removed": True})
+    assert c.get("/api/assignments/next", params={"annotator_id": "A01"}).json()["clip"]["clip_id"] == "C0002"
+    c.put("/api/results/clips/C0001", json={"annotator_id": "A02"})
+    assert len(c.get("/api/all-clips", params={"annotator_id": "A01"}).json()) == 2
+    assert c.get("/api/progress", params={"annotator_id": "A01"}).json()["needed"] == 2
 
 
-def test_add_rater_endpoint(seeded):
-    c = seeded(n=2, annotators=("A01", "A02", "A03"))
-    r = c.post("/api/admin/clips/C0001/add-rater")
-    assert r.status_code == 200 and r.json()["annotator_id"] in {"A01", "A02", "A03"}
-    assert c.post("/api/admin/clips/C0001/add-rater").status_code == 400
+def test_new_person_sees_all_without_hand_out(seeded):
+    c = seeded(n=2)
+    c.post("/api/admin/annotators", json={"annotator_ids": ["A09"]})
+    assert c.post("/api/annotations", json=valid("C0001", "A09")).status_code == 201
+    assert c.get("/api/progress", params={"annotator_id": "A09"}).json()["assigned"] == 2
 
 
 def test_queue_shuffled(setup):
     conn = setup(30, ["A01", "A02"])
-    assign_all(conn, 2)
+    assign_all(conn)
     ids = sorted(f"C{i:04d}" for i in range(1, 31))
     for a in ("A01", "A02"):
         q = [r[0] for r in conn.execute(
@@ -115,9 +89,9 @@ def test_queue_shuffled(setup):
 
 def test_new_clips_topped_up(setup, data_dir):
     conn = setup(4, ["A01", "A02"])
-    assign_all(conn, 2)
+    assign_all(conn)
     make_wav(data_dir / "clips/C0099.wav")
     import_manifest(conn, manifest(row("C0099")), data_dir)
-    res = assign_all(conn, 2)
+    res = assign_all(conn)
     assert res["new_assignments"] == 2
     assert sorted(per_clip(conn)["C0099"]) == ["A01", "A02"]

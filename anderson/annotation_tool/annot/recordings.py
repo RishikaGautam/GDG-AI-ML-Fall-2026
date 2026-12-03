@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from pydantic import BaseModel, Field
 
 from . import auth, clipper, media
-from .assign import AssignmentError, assign_all, unvolunteer, volunteer
+from .assign import assign_all
 from .db import connect, utcnow
 from .importer import probe_wav
 from .schemas import sanitize
@@ -64,11 +64,6 @@ class QcDecision(BaseModel):
 
 class AnnotatorBody(BaseModel):
     annotator_id: str
-
-
-class RateTooIn(BaseModel):
-    annotator_id: str
-    rate: bool
 
 
 class QcIn(BaseModel):
@@ -153,11 +148,10 @@ class Jobs:
 def make_clips(conn: sqlite3.Connection, data_dir: Path, round_id: str) -> int:
     """(Re)cut a round's clips. Refuses once any of its clips were handed to raters."""
     r = conn.execute("SELECT * FROM rounds WHERE round_id = ?", (round_id,)).fetchone()
-    handed = conn.execute("SELECT COUNT(*) FROM assignments a JOIN clips c ON c.clip_id = a.clip_id "
-                          "WHERE c.debate_id = ?", (round_id,)).fetchone()[0]
-    if handed:
-        raise HTTPException(409, "This round's clips are already with raters, so they can't be "
-                                 "re-cut. Ask an admin if something is wrong.")
+    if conn.execute("SELECT 1 FROM annotations a JOIN clips c ON c.clip_id = a.clip_id "
+                    "WHERE c.debate_id = ? LIMIT 1", (round_id,)).fetchone():
+        raise HTTPException(409, "Some of this round's clips already have ratings, so they can't be "
+                                 "re-cut.")
     segs = [dict(x) for x in conn.execute(
         "SELECT s.id, s.kind, s.speaker_id, s.start_sec, s.end_sec, sp.side FROM segments s "
         "LEFT JOIN round_speakers sp ON sp.round_id = s.round_id AND sp.speaker_id = s.speaker_id "
@@ -167,7 +161,8 @@ def make_clips(conn: sqlite3.Connection, data_dir: Path, round_id: str) -> int:
     old = [x[0] for x in conn.execute("SELECT clip_id FROM clips WHERE debate_id = ?", (round_id,))]
     now = utcnow()
     with conn:
-        conn.executemany("DELETE FROM review_flags WHERE clip_id = ?", [(c,) for c in old])
+        for t in ("review_flags", "assignments", "result_edits"):
+            conn.executemany(f"DELETE FROM {t} WHERE clip_id = ?", [(c,) for c in old])
         conn.execute("DELETE FROM clips WHERE debate_id = ?", (round_id,))
         for c in cuts:
             path = f"clips/{c.clip_id}.wav"
@@ -184,14 +179,6 @@ def make_clips(conn: sqlite3.Connection, data_dir: Path, round_id: str) -> int:
         if cid not in keep:
             (data_dir / "clips" / f"{cid}.wav").unlink(missing_ok=True)
     return len(cuts)
-
-
-def hand_out(conn, raters_per_clip: int) -> tuple[int, str | None]:
-    try:
-        return assign_all(conn, raters_per_clip)["new_assignments"], None
-    except AssignmentError:  # not enough people yet; kept clips wait until an admin hands out
-        return 0, (f"Kept clips are saved but need at least {raters_per_clip} active people "
-                   "before they can go to raters. Ask an admin to add people.")
 
 
 # ----------------------------------------------------------------------------- router
@@ -420,8 +407,8 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
         reviewer(conn, round_id, annotator_id, request)
         rows = conn.execute(
             "SELECT c.clip_id, c.start_sec, c.end_sec, c.speaker_id, c.qc_status, c.qc_reason, "
-            "sp.label AS speaker_label, (SELECT COUNT(*) FROM assignments a WHERE a.clip_id = c.clip_id) "
-            "AS n_assigned FROM clips c LEFT JOIN round_speakers sp ON sp.round_id = c.debate_id "
+            "sp.label AS speaker_label, (SELECT COUNT(DISTINCT a.annotator_id) FROM annotations a "
+            "WHERE a.clip_id = c.clip_id) AS n_rated FROM clips c LEFT JOIN round_speakers sp ON sp.round_id = c.debate_id "
             "AND sp.speaker_id = c.speaker_id WHERE c.debate_id = ? ORDER BY c.start_sec", (round_id,))
         return [{**dict(r), "audio_url": f"/api/clips/{quote(r['clip_id'])}/audio?"
                                          f"annotator_id={quote(annotator_id)}"}
@@ -440,40 +427,21 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
         reviewer(conn, round_id, body.annotator_id, request)
         ids = {d.clip_id for d in body.decisions}
         rows = {r[0]: r[1] for r in conn.execute(
-            f"SELECT c.clip_id, (SELECT COUNT(*) FROM assignments a WHERE a.clip_id = c.clip_id) "
+            f"SELECT c.clip_id, (SELECT COUNT(*) FROM annotations a WHERE a.clip_id = c.clip_id) "
             f"FROM clips c WHERE c.debate_id = ? AND c.clip_id IN ({','.join('?' * len(ids))})",
             (round_id, *ids))}
         if missing := ids - set(rows):
             raise HTTPException(404, f"not clips of this round: {sorted(missing)[:5]}")
         if locked := [d.clip_id for d in body.decisions if rows[d.clip_id] and d.qc_status != "approved"]:
-            raise HTTPException(409, f"already with raters, can't un-keep: {locked[:5]}")
+            raise HTTPException(409, f"already rated, can't un-keep: {locked[:5]}")
         with conn:
             conn.executemany("UPDATE clips SET qc_status = ?, qc_reason = ? WHERE clip_id = ?",
                              [(d.qc_status, sanitize(d.reason) if d.qc_status == "rejected" else None,
                                d.clip_id) for d in body.decisions])
-        handed, note = hand_out(conn, settings.raters_per_clip)
-        return {"ok": True, "handed_out": handed, "note": note}
-
-    @router.post("/api/rounds/{round_id}/rate-too")
-    def rate_too(round_id: str, body: RateTooIn, conn=Depends(get_conn)):
-        """Marker/uploader opts in (or back out) as one of the raters for this round's clips."""
-        require_annotator(conn, body.annotator_id)
-        r = conn.execute("SELECT r.claimed_by, c.created_by FROM rounds r LEFT JOIN recordings c "
-                         "ON c.debate_id = r.round_id WHERE r.round_id = ?", (round_id,)).fetchone()
-        if r is None:
-            raise HTTPException(404, "unknown round")
-        if body.annotator_id not in (r["claimed_by"], r["created_by"]):
-            raise HTTPException(403, "only the person who added or marked this recording can choose this")
-        out = {"added": 0, "already_full": 0}
-        try:
-            if body.rate:
-                out = volunteer(conn, round_id, body.annotator_id, settings.raters_per_clip)
-            else:
-                unvolunteer(conn, round_id, body.annotator_id)
-        except AssignmentError as e:
-            raise HTTPException(409, str(e)) from e
-        hand_out(conn, settings.raters_per_clip)
-        return {"rating": body.rate, **out}
+            conn.executemany("DELETE FROM assignments WHERE clip_id = ?",
+                             [(d.clip_id,) for d in body.decisions if d.qc_status != "approved"])
+        assign_all(conn)
+        return {"ok": True}
 
     return router
 

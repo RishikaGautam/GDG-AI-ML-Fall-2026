@@ -4,26 +4,28 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from . import aggregate
+from . import aggregate, results
 from .config import EMOTIONS
 from .importer import resolve_audio
 
 TABLE_HEADERS = (["clip", "path", "actor", "debate_id", "speech_id", "start_sec", "end_sec", "intended"]
                  + [f"p_{e}" for e in EMOTIONS]
-                 + ["mean_strength", "n_valid_raters", "agreement_flag"])
+                 + ["mean_strength", "n_valid_raters", "agreement_flag", "edited"])
 
 README = """DebateLens training data
 ========================
 debate_table.csv  one row per rated clip, in the format Tyler's data.py reads
-labels.csv        the same combined labels, for every kept clip (rated or not)
+labels.csv        raters' combined answers for every kept clip, before any team edits
 clips/            the audio: 16 kHz mono WAV
 
-{n} rated clips are included. {missing} rated clip(s) were left out because their audio was missing.
+{n} clips with an emotion are included. {missing} rated clip(s) were left out because their audio was missing.
 
 How to use
 - Run your script from inside this folder, because paths in the table start with clips/.
 - p_ANG ... p_SAD are the share of raters' answers for each emotion. They add up to 1.
-- "intended" holds the raters' top emotion (blank on a tie). Here it is NOT an actor's intent.
+- Team edits from the Results page are applied: removed clips are left out, and edited=yes means
+  the team picked the emotion by hand, so its p_ value is 1.
+- "intended" holds the final emotion (blank on a tie). Here it is NOT an actor's intent.
 - "actor" is the speaker, and is numbered per recording. If one debater is in two recordings,
   give both the same actor name before splitting into train and test.
 - n_valid_raters = 1 means only one person has rated the clip so far. For final results, use
@@ -42,8 +44,9 @@ def build_zip(conn, data_dir: Path) -> tuple[str, int]:
     try:
         table, missing = [], 0
         with zipfile.ZipFile(name, "w", zipfile.ZIP_STORED) as z:
-            for row in labels:
-                if not row["n_valid_raters"]:
+            for row in results.effective_clips(conn):
+                probs = results.final_probs(row)
+                if row["removed"] or probs is None:
                     continue
                 c = clips[row["clip_id"]]
                 try:
@@ -55,10 +58,11 @@ def build_zip(conn, data_dir: Path) -> tuple[str, int]:
                     continue
                 path = f"clips/{row['clip_id']}.wav"
                 z.write(src, path)
-                table.append({**row, "clip": row["clip_id"], "path": path, "actor": c["speaker_id"],
+                table.append({**row, **{f"p_{e}": v for e, v in probs.items()}, "clip": row["clip_id"], "path": path, "actor": c["speaker_id"],
                               "debate_id": c["debate_id"], "speech_id": c["speech_id"],
                               "start_sec": c["start_sec"], "end_sec": c["end_sec"],
-                              "intended": row["consensus_emotion"]})
+                              "intended": row["final_emotion"], "mean_strength": row["final_strength"],
+                              "edited": "yes" if row["edited"] else ""})
             z.writestr("debate_table.csv", aggregate.to_csv(table, TABLE_HEADERS))
             z.writestr("labels.csv", aggregate.to_csv(labels, aggregate.LABEL_HEADERS))
             z.writestr("README.txt", README.format(n=len(table), missing=missing))

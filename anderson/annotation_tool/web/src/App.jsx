@@ -5,6 +5,7 @@ import Rounds from "./Rounds.jsx";
 import Round from "./Round.jsx";
 import ClipReview from "./ClipReview.jsx";
 import Annotate from "./Annotate.jsx";
+import AllClips from "./AllClips.jsx";
 import Results from "./Results.jsx";
 import Admin from "./Admin.jsx";
 import AddRecording from "./AddRecording.jsx";
@@ -64,6 +65,7 @@ export default function App() {
   if (head === "admin") return <Admin />;
   if (head === "add") return <AddRecording />;
   if (head === "results") return <Results />;
+  if (head === "clips") return <AllClips />;
   if (head === "rounds") return <Rounds />;
   if (head === "round" && rest.length) {
     if (rest.length > 1 && rest[rest.length - 1] === "clips") {
@@ -72,6 +74,9 @@ export default function App() {
     }
     return <Round key={rest.join("/")} roundId={decodeURIComponent(rest.join("/"))} />;
   }
-  if (head === "rate" || head === "annotate") return <Annotate />;
+  if (head === "rate" || head === "annotate") {
+    const id = rest.length ? decodeURIComponent(rest.join("/")) : null;
+    return <Annotate key={id || "next"} clipId={id} />;
+  }
   return <Home />;
 }
