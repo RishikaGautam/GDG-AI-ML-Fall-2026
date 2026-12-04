@@ -36,7 +36,7 @@ fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /
 
 # 4. Code (if the repo is private, run `gh auth login` first or use a deploy key)
 git clone https://github.com/RishikaGautam/GDG-AI-ML-Fall-2026.git
-cd GDG-AI-ML-Fall-2026 && git checkout annotation-tool
+cd GDG-AI-ML-Fall-2026
 cd anderson/annotation_tool
 
 # 5. Site address
