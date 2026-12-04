@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from . import auth, clipper, media
 from .assign import assign_all
-from .db import connect, utcnow
+from .db import DELETED, DELETED_ROUNDS, connect, utcnow
 from .importer import probe_wav
 from .schemas import sanitize
 
@@ -264,8 +264,12 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
     def recording_rows(conn):
         rows = conn.execute(
             "SELECT r.id, r.source_id, r.debate_id AS round_id, r.method, r.status, r.error, "
-            "r.created_by, r.created_at, r.updated_at, s.title, s.source_url, s.license_permission "
-            "FROM recordings r JOIN sources s ON s.source_id = r.source_id ORDER BY r.id DESC")
+            "r.created_by, r.created_at, r.updated_at, r.deleted_at, p.display_name AS deleted_by, "
+            "(SELECT COUNT(*) FROM clips c WHERE c.debate_id = r.debate_id) AS n_clips, "
+            "(SELECT COUNT(DISTINCT n.clip_id || ' ' || n.annotator_id) FROM annotations n JOIN clips c "
+            "ON c.clip_id = n.clip_id WHERE c.debate_id = r.debate_id) AS n_ratings, s.title, s.source_url, s.license_permission "
+            "FROM recordings r JOIN sources s ON s.source_id = r.source_id "
+            "LEFT JOIN annotators p ON p.annotator_id = r.deleted_by ORDER BY r.id DESC")
         return [dict(x) for x in rows]
 
     @router.get("/api/recordings")
@@ -361,10 +365,12 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
     def retry(job_id: int, request: Request, conn=Depends(get_conn)):
         if settings.auth_required and current(request) is None:
             raise HTTPException(401, "Please sign in again.")
-        r = conn.execute("SELECT r.status, s.license_permission FROM recordings r JOIN sources s "
+        r = conn.execute("SELECT r.status, r.deleted_at, s.license_permission FROM recordings r JOIN sources s "
                          "ON s.source_id = r.source_id WHERE r.id = ?", (job_id,)).fetchone()
         if r is None:
             raise HTTPException(404, "unknown recording")
+        if r["deleted_at"]:
+            raise HTTPException(409, "restore this recording first")
         if r["status"] != "failed":
             raise HTTPException(409, "only failed recordings can be retried")
         with conn:
@@ -373,11 +379,44 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
         jobs.submit(job_id)
         return {"ok": True}
 
-    @router.post("/api/admin/recordings/{job_id}/permission", dependencies=admin)
-    def set_permission(job_id: int, body: PermissionIn, conn=Depends(get_conn)):
-        r = conn.execute("SELECT source_id, status FROM recordings WHERE id = ?", (job_id,)).fetchone()
+    def set_deleted(conn, job_id: int, who: str, deleted: bool):
+        """Hide or bring back a recording and its clips. Ratings and audio are kept."""
+        require_annotator(conn, who)
+        r = conn.execute("SELECT * FROM recordings WHERE id = ?", (job_id,)).fetchone()
         if r is None:
             raise HTTPException(404, "unknown recording")
+        if deleted and r["status"] in ("queued", "downloading", "converting"):
+            raise HTTPException(409, "this recording is still being prepared; try again when it's ready")
+        if bool(r["deleted_at"]) != deleted:
+            with conn:
+                conn.execute("UPDATE recordings SET deleted_at = ?, deleted_by = ? WHERE id = ?",
+                             (utcnow() if deleted else None, who if deleted else None, job_id))
+                if deleted:
+                    conn.execute("UPDATE clips SET qc_status = ? || qc_status WHERE debate_id = ? "
+                                 "AND qc_status NOT LIKE ?", (DELETED, r["debate_id"], DELETED + "%"))
+                else:
+                    conn.execute("UPDATE clips SET qc_status = substr(qc_status, ?) WHERE debate_id = ? "
+                                 "AND qc_status LIKE ?", (len(DELETED) + 1, r["debate_id"], DELETED + "%"))
+                conn.execute("INSERT INTO edit_log (kind, target, old_values, annotator_id, created_at) "
+                             "VALUES (?, ?, '{}', ?, ?)",
+                             ("delete" if deleted else "restore", r["debate_id"], who, utcnow()))
+        return {"ok": True}
+
+    @router.post("/api/recordings/{job_id}/delete")
+    def delete_recording(job_id: int, body: AnnotatorBody, conn=Depends(get_conn)):
+        return set_deleted(conn, job_id, body.annotator_id, True)
+
+    @router.post("/api/recordings/{job_id}/restore")
+    def restore_recording(job_id: int, body: AnnotatorBody, conn=Depends(get_conn)):
+        return set_deleted(conn, job_id, body.annotator_id, False)
+
+    @router.post("/api/admin/recordings/{job_id}/permission", dependencies=admin)
+    def set_permission(job_id: int, body: PermissionIn, conn=Depends(get_conn)):
+        r = conn.execute("SELECT source_id, status, deleted_at FROM recordings WHERE id = ?", (job_id,)).fetchone()
+        if r is None:
+            raise HTTPException(404, "unknown recording")
+        if r["deleted_at"]:
+            raise HTTPException(409, "restore this recording first")
         start = body.license_permission in CLEARED and r["status"] == "needs_permission"
         with conn:
             conn.execute("UPDATE sources SET license_permission = ?, access_notes = "
@@ -393,7 +432,7 @@ def build_router(settings, get_conn, require_admin, require_annotator, jobs: Job
     # ------------------------------------------------------------------ clip review
     def reviewer(conn, round_id, annotator_id, request):
         u = getattr(request.state, "user", None)
-        r = conn.execute("SELECT claimed_by FROM rounds WHERE round_id = ?", (round_id,)).fetchone()
+        r = conn.execute(f"SELECT claimed_by FROM rounds WHERE round_id = ? AND round_id NOT IN {DELETED_ROUNDS}", (round_id,)).fetchone()
         if r is None:
             raise HTTPException(404, "unknown round")
         if u is not None and u.role == "admin":

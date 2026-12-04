@@ -197,14 +197,37 @@ function RecordingList() {
     }
   }
 
+  async function remove(r) {
+    const n = r.n_ratings;
+    const msg = `Delete “${r.title}”? It will be hidden for everyone, including ${r.n_clips} clips and ${n} rating${n === 1 ? "" : "s"}. `
+      + "Anyone can restore it from the Deleted list on this page.";
+    if (!window.confirm(msg)) return;
+    await change(() => api.deleteRecording(r.id, getAnnotator()), r.id);
+  }
+
+  async function change(fn, id) {
+    setRetrying(id);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setRetrying(null);
+    }
+  }
+
+  const live = list?.filter((r) => !r.deleted_at);
+  const gone = list?.filter((r) => r.deleted_at) || [];
+
   return (
     <section className="recordings">
       <h2>Recordings</h2>
       {error && <div className="alert error">{error}</div>}
       {!list && !error && <p className="muted">Loading…</p>}
-      {list && list.length === 0 && <p className="muted">Nothing added yet.</p>}
+      {live && live.length === 0 && <p className="muted">Nothing added yet.</p>}
       <ul className="rec-list">
-        {list?.map((r) => {
+        {live?.map((r) => {
           const st = recordingStatus(r);
           return (
             <li key={r.id} className="rec-row">
@@ -230,11 +253,33 @@ function RecordingList() {
                     {retrying === r.id ? "Trying…" : "Try again"}
                   </button>
                 )}
+                {!BUSY.includes(r.status) && (
+                  <button className="btn small danger-text" disabled={retrying === r.id} onClick={() => remove(r)}>Delete</button>
+                )}
               </div>
             </li>
           );
         })}
       </ul>
+      {gone.length > 0 && (
+        <details>
+          <summary className="muted">Deleted ({gone.length})</summary>
+          <ul className="rec-list">
+            {gone.map((r) => (
+              <li key={r.id} className="rec-row">
+                <div className="rec-main">
+                  <div className="rec-title">{r.title}</div>
+                  <div className="muted small">Deleted{r.deleted_by ? ` by ${r.deleted_by}` : ""} · {r.n_clips} clips, {r.n_ratings} ratings kept</div>
+                </div>
+                <div className="rec-side">
+                  <button className="btn small" disabled={retrying === r.id}
+                          onClick={() => change(() => api.restoreRecording(r.id, getAnnotator()), r.id)}>Restore</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }

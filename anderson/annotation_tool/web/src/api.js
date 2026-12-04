@@ -174,6 +174,8 @@ export const api = {
 
   // recordings
   recordings: () => request("/api/recordings"),
+  deleteRecording: (id, annotator_id) => request(`/api/recordings/${q(id)}/delete`, post({ annotator_id })),
+  restoreRecording: (id, annotator_id) => request(`/api/recordings/${q(id)}/restore`, post({ annotator_id })),
   retryRecording: (id) => request(`/api/recordings/${q(id)}/retry`, { method: "POST" }),
 
   // admin

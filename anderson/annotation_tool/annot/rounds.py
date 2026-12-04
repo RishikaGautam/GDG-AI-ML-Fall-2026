@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
-from .db import connect, utcnow
+from .db import DELETED_ROUNDS, connect, utcnow
 from .importer import SAFE_ID, probe_wav, resolve_audio
 from .schemas import sanitize
 
@@ -104,6 +104,7 @@ def segment_rows(conn: sqlite3.Connection) -> list[dict]:
     q = ("SELECT s.*, r.source_id, r.status AS round_status, sp.label AS speaker_label, sp.side "
          "FROM segments s JOIN rounds r ON r.round_id = s.round_id "
          "LEFT JOIN round_speakers sp ON sp.round_id = s.round_id AND sp.speaker_id = s.speaker_id "
+         f"WHERE s.round_id NOT IN {DELETED_ROUNDS} "
          "ORDER BY s.round_id, s.start_sec")
     return [{**{k: r[k] for k in r.keys()}, "segment_id": r["id"]} for r in conn.execute(q)]
 
@@ -113,9 +114,10 @@ def build_router(settings, get_conn, require_admin, require_annotator) -> APIRou
     admin = [Depends(require_admin)]
 
     def get_round(conn, round_id):
-        r = conn.execute("SELECT * FROM rounds WHERE round_id = ?", (round_id,)).fetchone()
+        r = conn.execute("SELECT * FROM rounds WHERE round_id = ? AND round_id NOT IN "
+                         + DELETED_ROUNDS, (round_id,)).fetchone()
         if r is None:
-            raise HTTPException(404, "unknown round")
+            raise HTTPException(404, "unknown round (it may have been deleted)")
         return r
 
     def require_editor(conn, round_id, annotator_id):
@@ -173,6 +175,7 @@ def build_router(settings, get_conn, require_admin, require_annotator) -> APIRou
             "SELECT r.round_id, r.title, r.duration_sec, r.status, r.claimed_by, "
             "COUNT(s.id) AS n_segments, COALESCE(SUM(s.end_sec - s.start_sec), 0) AS marked_sec "
             "FROM rounds r LEFT JOIN segments s ON s.round_id = r.round_id "
+            f"WHERE r.round_id NOT IN {DELETED_ROUNDS} "
             "GROUP BY r.round_id ORDER BY r.round_id").fetchall()
         return [dict(r) for r in rows]
 

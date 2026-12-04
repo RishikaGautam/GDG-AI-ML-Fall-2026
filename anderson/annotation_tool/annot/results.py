@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import aggregate
 from .config import EMOTIONS
-from .db import utcnow
+from .db import DELETED_ROUNDS, utcnow
 from .schemas import Emotion, sanitize
 
 RESULT_HEADERS = (["debate_id", "debate", "side_a", "side_b", "winner", "result_type", "result_source",
@@ -182,7 +182,8 @@ def build_router(settings, get_conn, require_annotator) -> APIRouter:
     @router.put("/api/results/debates/{debate_id}")
     def edit_debate(debate_id: str, body: DebateEdit, conn=Depends(get_conn)):
         require_annotator(conn, body.annotator_id)
-        r = conn.execute("SELECT * FROM rounds WHERE round_id = ?", (debate_id,)).fetchone()
+        r = conn.execute("SELECT * FROM rounds WHERE round_id = ? AND round_id NOT IN "
+                         + DELETED_ROUNDS, (debate_id,)).fetchone()
         if r is None:
             raise HTTPException(404, "unknown debate")
         a, b = body.side_a, body.side_b
@@ -223,7 +224,8 @@ def build_router(settings, get_conn, require_annotator) -> APIRouter:
     @router.put("/api/results/debates/{debate_id}/speakers/{speaker_id}")
     def edit_speaker(debate_id: str, speaker_id: str, body: SpeakerEdit, conn=Depends(get_conn)):
         require_annotator(conn, body.annotator_id)
-        s = conn.execute("SELECT * FROM round_speakers WHERE round_id = ? AND speaker_id = ?",
+        s = conn.execute("SELECT * FROM round_speakers WHERE round_id = ? AND speaker_id = ? "
+                         f"AND round_id NOT IN {DELETED_ROUNDS}",
                          (debate_id, speaker_id)).fetchone()
         if s is None:
             raise HTTPException(404, "unknown speaker")

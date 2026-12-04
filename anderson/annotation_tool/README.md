@@ -25,6 +25,10 @@ Flow on the site:
 5. **Results:** grouped by debate and speaker. Anyone can enter the winner, change a result or
    remove a clip. Raters' original answers are kept; edits are stored separately.
 
+Anyone can delete a recording on the **Add a recording** page. This hides it and its clips and
+ratings everywhere (exports too). Nothing is erased, and anyone can restore it there. Deleting
+doesn't free disk space.
+
 ## Layout
 | Path | What |
 |---|---|

@@ -270,6 +270,44 @@ def test_results_grouped_open_and_editable(hosted, data_dir):
         assert "winner" not in t and "ANG" not in t.replace('"primary_emotion":"ANG"', "")
 
 
+def test_anyone_can_delete_and_restore_recording(hosted, data_dir):
+    client_for, _, _ = hosted
+    rae, ids, dec = setup_sent(client_for, data_dir)
+    rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": dec})
+    sam, kai, adm = client_for("Sam"), client_for("Kai"), client_for("Admin")
+    ann = submit(sam, "A03", ids[0]).json()
+    labels, raw = (adm.get(f"/api/export/{n}.csv").text for n in ("labels", "annotations"))
+    rec = kai.get("/api/recordings").json()[0]
+    assert rec["n_clips"] == len(ids) and rec["n_ratings"] == 1
+    url = f"/api/recordings/{rec['id']}"
+    assert client_for().post(f"{url}/delete", json={"annotator_id": "A04"}).status_code == 401
+    assert kai.post(f"{url}/delete", json={"annotator_id": "A03"}).status_code == 403
+    for _ in range(2):  # repeating is harmless
+        assert kai.post(f"{url}/delete", json={"annotator_id": "A04"}).status_code == 200
+    # gone everywhere
+    assert sam.get("/api/rounds?annotator_id=A03").json() == []
+    assert rae.get("/api/rounds/D001?annotator_id=A02").status_code == 404
+    assert rae.get("/api/rounds/D001/clips?annotator_id=A02").status_code == 404
+    assert adm.post("/api/rounds/D001/make-clips", json={"annotator_id": "A01"}).status_code == 404
+    assert sam.get("/api/progress?annotator_id=A03").json()["assigned"] == 0
+    assert sam.get("/api/assignments/next?annotator_id=A03").json()["done"] is True
+    assert sam.get("/api/all-clips?annotator_id=A03").json() == []
+    for c, a in ((sam, "A03"), (rae, "A02"), (adm, "A01")):
+        assert c.get(f"/api/clips/{ids[0]}/audio?annotator_id={a}").status_code == 404
+    assert submit(kai, "A04", ids[1]).status_code == 404
+    assert sam.put(f"/api/annotations/{ann['annotation_id']}", json={
+        "annotator_id": "A03", "status": "valid", "primary_emotion": "SAD", "strength": 2}).status_code == 404
+    assert sam.get("/api/results").json()["debates"] == []
+    for n in ("labels", "annotations", "debates", "sources", "speaker_segments", "assignment_status"):
+        assert len(adm.get(f"/api/export/{n}.csv").text.splitlines()) == 1, n
+    assert adm.get("/api/export/training_data.zip").status_code == 409
+    # a different person brings it all back
+    assert sam.post(f"{url}/restore", json={"annotator_id": "A03"}).status_code == 200
+    assert adm.get("/api/export/labels.csv").text == labels
+    assert adm.get("/api/export/annotations.csv").text == raw
+    assert sam.get("/api/progress?annotator_id=A03").json()["complete"] == 1
+
+
 def test_training_zip(hosted, data_dir):
     import csv
     import io

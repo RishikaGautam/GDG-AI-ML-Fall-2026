@@ -124,7 +124,7 @@ export default function Admin() {
   }, []);
 
   const loadRecs = useCallback(async () => {
-    try { setRecs(await api.recordings()); } catch { /* shown by other sections */ }
+    try { setRecs((await api.recordings()).filter((r) => !r.deleted_at)); } catch { /* shown by other sections */ }
   }, []);
 
   const refresh = useCallback(async () => {

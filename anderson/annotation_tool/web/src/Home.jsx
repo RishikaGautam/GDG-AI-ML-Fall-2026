@@ -19,7 +19,7 @@ export default function Home() {
   useEffect(() => {
     api.rounds(me).then(setRounds).catch((e) => setError(e.message));
     api.progress(me).then(setProgress).catch((e) => setError(e.message));
-    api.recordings().then(setRecs).catch(() => {});
+    api.recordings().then((l) => setRecs(l.filter((r) => !r.deleted_at))).catch(() => {});
   }, [me]);
 
   const left = rounds ? rounds.filter((r) => r.status !== "done").length : null;

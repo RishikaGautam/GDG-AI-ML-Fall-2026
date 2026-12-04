@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from . import aggregate, auth, recordings, results, rounds, training
 from .assign import assign_all, next_assignment, open_clips
 from .config import EMOTION_NAMES, EMOTIONS, STRENGTH_ANCHORS, Settings, settings_from_env
-from .db import annotation_id, connect, init_db, parse_annotation_id, utcnow
+from .db import DELETED_ROUNDS, annotation_id, connect, init_db, parse_annotation_id, utcnow
 from .importer import import_manifest, resolve_audio
 from .schemas import (AnnotationIn, AnnotationOut, AnnotatorsIn, AssignIn, ClipView, FlagIn,
                       Progress, RatingFields, SkipIn)
@@ -51,12 +51,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, f"unknown or inactive annotator {annotator_id!r}")
 
     def assignment(conn, clip_id, annotator_id):
-        row = conn.execute("SELECT * FROM assignments WHERE clip_id = ? AND annotator_id = ?",
+        row = conn.execute("SELECT * FROM live_assignments WHERE clip_id = ? AND annotator_id = ?",
                            (clip_id, annotator_id)).fetchone()
         if row is None:
             # Every kept clip is open to everyone: add any that are missing, then look again.
             assign_all(conn, only=annotator_id)
-            row = conn.execute("SELECT * FROM assignments WHERE clip_id = ? AND annotator_id = ?",
+            row = conn.execute("SELECT * FROM live_assignments WHERE clip_id = ? AND annotator_id = ?",
                                (clip_id, annotator_id)).fetchone()
         if row is None:
             raise HTTPException(404, "unknown clip")
@@ -71,7 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         a = assignment(conn, clip_id, annotator_id)
         clip = conn.execute("SELECT speaker_id, duration_sec FROM clips WHERE clip_id = ?",
                             (clip_id,)).fetchone()
-        idx = conn.execute("SELECT COUNT(*) FROM assignments WHERE annotator_id = ? "
+        idx = conn.execute("SELECT COUNT(*) FROM live_assignments WHERE annotator_id = ? "
                            "AND queue_pos <= ?", (annotator_id, a["queue_pos"])).fetchone()[0]
         n = conn.execute("SELECT COUNT(*) FROM assignments WHERE clip_id = ? AND status = 'complete'",
                          (clip_id,)).fetchone()[0]
@@ -93,7 +93,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     (clip_id, body.annotator_id, body.primary_emotion, body.secondary_emotion,
                      body.strength, body.status, body.reason, body.notes, utcnow(), version))
                 done = conn.execute("UPDATE assignments SET status = 'complete' WHERE clip_id = ? "
-                                    "AND annotator_id = ?", (clip_id, body.annotator_id))
+                                    "AND annotator_id = ? AND clip_id IN (SELECT clip_id FROM clips "
+                                    "WHERE qc_status = 'approved')", (clip_id, body.annotator_id))
                 if done.rowcount == 0:  # clip was un-kept meanwhile: roll back
                     raise HTTPException(404, "this clip was taken out")
         except sqlite3.IntegrityError as e:
@@ -116,7 +117,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         require_annotator(conn, annotator_id)
         assign_all(conn, only=annotator_id)
         needed = sum(r["answers"] < settings.raters_per_clip for r in open_clips(conn, annotator_id))
-        counts = dict(conn.execute("SELECT status, COUNT(*) FROM assignments "
+        counts = dict(conn.execute("SELECT status, COUNT(*) FROM live_assignments "
                                    "WHERE annotator_id = ? GROUP BY status", (annotator_id,)))
         return Progress(annotator_id=annotator_id, assigned=sum(counts.values()),
                         complete=counts.get("complete", 0), skipped=counts.get("skipped", 0),
@@ -127,7 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Own queue in order (clip_id + status only), used for Previous/Next navigation."""
         require_annotator(conn, annotator_id)
         assign_all(conn, only=annotator_id)
-        rows = conn.execute("SELECT clip_id, status FROM assignments WHERE annotator_id = ? "
+        rows = conn.execute("SELECT clip_id, status FROM live_assignments WHERE annotator_id = ? "
                             "ORDER BY queue_pos", (annotator_id,)).fetchall()
         return [{"clip_id": r[0], "status": r[1]} for r in rows]
 
@@ -172,7 +173,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def audio(clip_id: str, annotator_id: str, request: Request, conn=Depends(get_conn)):
         require_annotator(conn, annotator_id)
         row = conn.execute("SELECT c.audio_path, r.claimed_by FROM clips c LEFT JOIN rounds r "
-                           "ON r.round_id = c.debate_id WHERE c.clip_id = ?", (clip_id,)).fetchone()
+                           "ON r.round_id = c.debate_id WHERE c.clip_id = ? AND c.qc_status NOT LIKE 'deleted:%'", (clip_id,)).fetchone()
         user = getattr(request.state, "user", None)
         if row is None or not (row["claimed_by"] == annotator_id
                                or (user is not None and user.role == "admin")):
@@ -255,7 +256,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         k = settings.raters_per_clip
         per_ann = {}
         for r in conn.execute("SELECT a.annotator_id, s.status, COUNT(s.clip_id) FROM annotators a "
-                              "LEFT JOIN assignments s ON s.annotator_id = a.annotator_id "
+                              "LEFT JOIN live_assignments s ON s.annotator_id = a.annotator_id "
                               "GROUP BY a.annotator_id, s.status"):
             d = per_ann.setdefault(r[0], {"annotator_id": r[0], "assigned": 0, "pending": 0,
                                           "skipped": 0, "complete": 0})
@@ -321,13 +322,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/export/sources.csv", dependencies=admin)
     def export_sources(conn=Depends(get_conn)):
-        rows = [dict(r) for r in conn.execute("SELECT * FROM sources ORDER BY source_id")]
+        rows = [dict(r) for r in conn.execute(f"SELECT * FROM sources WHERE source_id NOT IN (SELECT source_id FROM recordings WHERE deleted_at IS NOT NULL) ORDER BY source_id")]
         return csv_response(aggregate.to_csv(rows, recordings.SOURCE_HEADERS,
                                              text_fields=("title", "access_notes")), "sources.csv")
 
     @app.get("/api/export/debates.csv", dependencies=admin)
     def export_debates(conn=Depends(get_conn)):
-        rows = [dict(r) for r in conn.execute("SELECT * FROM debates ORDER BY debate_id")]
+        rows = [dict(r) for r in conn.execute(f"SELECT * FROM debates WHERE debate_id NOT IN {DELETED_ROUNDS} ORDER BY debate_id")]
         return csv_response(aggregate.to_csv(rows, recordings.DEBATE_HEADERS, text_fields=()),
                             "debates.csv")
 

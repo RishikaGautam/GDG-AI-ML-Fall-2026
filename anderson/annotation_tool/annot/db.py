@@ -173,6 +173,10 @@ CREATE TABLE IF NOT EXISTS recordings (
     updated_at  TEXT NOT NULL
 );
 
+-- Queue rows for kept clips only (leaves out clips of deleted recordings).
+CREATE VIEW IF NOT EXISTS live_assignments AS
+    SELECT a.* FROM assignments a JOIN clips c ON c.clip_id = a.clip_id AND c.qc_status = 'approved';
+
 CREATE INDEX IF NOT EXISTS idx_seg_round ON segments(round_id, start_sec);
 CREATE INDEX IF NOT EXISTS idx_assign_queue ON assignments(annotator_id, status, queue_pos);
 CREATE INDEX IF NOT EXISTS idx_ann_clip ON annotations(clip_id, annotator_id, version);
@@ -201,12 +205,19 @@ def connect(path: Path | str) -> sqlite3.Connection:
     return conn
 
 
+# Deleted recordings are hidden, not erased. Their clips get this qc_status prefix, so every
+# "approved" filter skips them; restoring strips it.
+DELETED = "deleted:"
+DELETED_ROUNDS = "(SELECT debate_id FROM recordings WHERE deleted_at IS NOT NULL)"
+
 # Columns added after the first release; ALTERed into older databases.
 MIGRATIONS = [
     ("annotators", "display_name", "TEXT"),
     ("annotators", "role", "TEXT NOT NULL DEFAULT 'rater'"),
     ("annotators", "code_hash", "TEXT"),
     ("clips", "qc_reason", "TEXT"),
+    ("recordings", "deleted_at", "TEXT"),
+    ("recordings", "deleted_by", "TEXT"),
 ]
 
 

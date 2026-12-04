@@ -71,6 +71,7 @@ def latest_annotations(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         "  SELECT clip_id, annotator_id, MAX(version) AS v FROM annotations "
         "  GROUP BY clip_id, annotator_id) m "
         "ON a.clip_id = m.clip_id AND a.annotator_id = m.annotator_id AND a.version = m.v "
+        "WHERE a.clip_id NOT IN (SELECT clip_id FROM clips WHERE qc_status LIKE 'deleted:%') "
         "ORDER BY a.clip_id, a.annotator_id").fetchall()
 
 
@@ -82,7 +83,8 @@ def annotation_row(r) -> dict:
 
 def annotation_rows(conn: sqlite3.Connection, latest_only: bool = False) -> list[dict]:
     rows = latest_annotations(conn) if latest_only else conn.execute(
-        "SELECT * FROM annotations ORDER BY clip_id, annotator_id, version").fetchall()
+        "SELECT * FROM annotations WHERE clip_id NOT IN (SELECT clip_id FROM clips WHERE "
+        "qc_status LIKE 'deleted:%') ORDER BY clip_id, annotator_id, version").fetchall()
     return [annotation_row(r) for r in rows]
 
 
@@ -101,7 +103,7 @@ def label_rows(conn: sqlite3.Connection) -> list[tuple[dict, list[str]]]:
 
 def assignment_rows(conn: sqlite3.Connection) -> list[dict]:
     return [{"clip_id": r[0], "annotator_id": r[1], "assignment_status": r[2]}
-            for r in conn.execute("SELECT clip_id, annotator_id, status FROM assignments "
+            for r in conn.execute("SELECT clip_id, annotator_id, status FROM live_assignments "
                                   "ORDER BY clip_id, annotator_id")]
 
 
