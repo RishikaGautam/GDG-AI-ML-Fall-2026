@@ -1,0 +1,9 @@
+# Real debate audio + manifests stay out of git (rights/privacy, see spec section 6)
+data/
+*.db
+*.db-wal
+*.db-shm
+exports/
+__pycache__/
+.pytest_cache/
+.env

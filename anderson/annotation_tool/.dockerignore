@@ -1,0 +1,9 @@
+data/
+exports/
+*.db
+*.db-*
+web/node_modules/
+web/dist/
+**/__pycache__/
+.pytest_cache/
+tests/
