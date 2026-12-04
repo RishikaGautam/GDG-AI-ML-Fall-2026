@@ -46,6 +46,15 @@ function missing(f) {
   return "";
 }
 
+function ratedBy(c) {
+  const n = c.n_answers;
+  if (c.my_annotation) {
+    const others = Math.max(0, n - 1);
+    return others ? `rated by you and ${others} other${others === 1 ? "" : "s"}` : "rated by you only so far";
+  }
+  return n ? `rated by ${n} ${n === 1 ? "person" : "people"} so far` : "not rated by anyone yet";
+}
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export default function Annotate({ clipId = null }) {
@@ -290,7 +299,7 @@ export default function Annotate({ clipId = null }) {
           <span className="muted small">
             {clip ? `Clip ${clip.queue_index} of ${queue.length}` : loading ? "Loading…" : ""}
             {clip?.my_annotation && " · you already answered this one — saving will update it"}
-            {clip && !clip.my_annotation && clip.n_answers >= clip.goal && ` · already has ${clip.n_answers} answers; yours still helps`}
+            {clip && ` · ${ratedBy(clip)}`}
             {clip?.assignment_status === "skipped" && !clip.my_annotation && " · skipped earlier"}
           </span>
           {saved && <span className="saved-toast">✓ {saved}</span>}
