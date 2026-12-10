@@ -1,10 +1,11 @@
-"""Fit the softening temperature T on human-rated clips.
+"""Fit the softening temperature T on human-rated clips, for whichever model DEMO_SCORER selects.
 
 Input: a CSV with `path` (WAV, 16 kHz mono PCM) and human soft labels `p_ANG..p_SAD`, e.g. the table in
 the annotation site's training download. Picks the T that minimizes cross-entropy to the human labels,
 then prints it and fit quality per debate (leave-one-debate-out if the CSV has a `debate_id` column).
 
-    python -m server.calibrate --table labels.csv --audio-dir clips_root
+    python -m server.calibrate --table debate_table.csv --audio-dir <unzipped training folder>
+    DEMO_SCORER=tyler DEMO_CKPT=best.pt python -m server.calibrate --table ... --audio-dir ...
 """
 import argparse
 import csv
@@ -13,9 +14,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .scorers import EMOTIONS, Emotion2Vec, softmax
+from .scorers import EMOTIONS, load_scorer, softmax
 
-GRID = np.round(np.arange(1.0, 15.01, 0.25), 2)
+GRID = np.round(np.arange(0.5, 20.01, 0.25), 2)
 
 
 def load_wav(path: Path) -> np.ndarray:
@@ -47,7 +48,8 @@ def main():
     args = ap.parse_args()
 
     rows = list(csv.DictReader(open(args.table)))
-    model = Emotion2Vec(temperature=1.0)
+    model = load_scorer()  # same DEMO_SCORER / DEMO_CKPT as the server
+    print(f"model: {model.name}")
     Z = np.array([model.logits(load_wav(Path(args.audio_dir) / r["path"])) for r in rows])
     H = np.array([[float(r[f"p_{e}"]) for e in EMOTIONS] for r in rows])
     H /= H.sum(1, keepdims=True)
@@ -63,7 +65,8 @@ def main():
             held = debates == d
             if held.sum() >= 5 and (~held).sum() >= 5:
                 report(Z[held], H[held], best_T(Z[~held], H[~held]), f"held-out {d}")
-    print(f"\nSet DEFAULT_T = {T} in server/scorers.py (or DEMO_TEMPERATURE={T}).")
+    print(f"\nRun the server with DEMO_TEMPERATURE={T}"
+          " (for emotion2vec you can instead set DEFAULT_T in server/scorers.py).")
 
 
 if __name__ == "__main__":

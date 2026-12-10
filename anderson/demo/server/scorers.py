@@ -62,30 +62,36 @@ class Emotion2Vec:
 
 
 class TylerCheckpoint:
-    """Tyler's WavLM model (tyler/train.py output). Needs torch + transformers installed."""
+    """Our model: a checkpoint from tyler/train.py. Needs tyler/requirements.txt installed."""
 
     fake = False
 
-    def __init__(self, ckpt: str):
+    def __init__(self, ckpt: str, temperature: float | None = None):
         import torch
-        import torch.nn.functional as F
 
         sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tyler"))
         from infer import load_model  # noqa: E402
 
-        self.torch, self.F = torch, F
-        self.model, self.meta = load_model(ckpt, torch.device("cpu"))
-        self.T = self.meta.get("temperature", 1.0)
-        self.name = f"Tyler's {self.meta['encoder']} (CREMA-D)"
+        self.torch = torch
+        self.device = torch.device(os.environ.get("DEMO_DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu"))
+        self.model, self.meta = load_model(ckpt, self.device)
+        if sorted(self.meta["emotions"]) != sorted(EMOTIONS):
+            raise ValueError(f"checkpoint emotions {self.meta['emotions']} != {EMOTIONS}")
+        self.order = [self.meta["emotions"].index(e) for e in EMOTIONS]
+        env_T = os.environ.get("DEMO_TEMPERATURE")
+        self.T = temperature or (float(env_T) if env_T else self.meta.get("temperature", 1.0))
+        self.name = f"Tyler's {self.meta['encoder']} (CREMA-D, T={self.T:.2g})"
+
+    def logits(self, wav: np.ndarray) -> np.ndarray:
+        """Logits for EMOTIONS, in order."""
+        x = standardize(wav) if self.meta["normalize"] else wav
+        t = self.torch.from_numpy(x.astype(np.float32))[None].to(self.device)
+        with self.torch.no_grad():
+            z = self.model(t, self.torch.tensor([t.shape[1]], device=self.device))[0].float().cpu().numpy()
+        return z[self.order]
 
     def score(self, wav: np.ndarray) -> dict:
-        x = standardize(wav) if self.meta["normalize"] else wav
-        t = self.torch.from_numpy(x.astype(np.float32))[None]
-        with self.torch.no_grad():
-            logits = self.model(t, self.torch.tensor([t.shape[1]]))[0]
-        p = self.F.softmax(logits / self.T, dim=-1).tolist()
-        probs = dict(zip(self.meta["emotions"], p))
-        return {e: probs.get(e, 0.0) for e in EMOTIONS}
+        return dict(zip(EMOTIONS, softmax(self.logits(wav) / self.T).tolist()))
 
 
 class Fake:
