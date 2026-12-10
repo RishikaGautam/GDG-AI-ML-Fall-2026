@@ -111,7 +111,7 @@ To add a different model, write a class with `name`, `fake = False`, `logits(wav
 ## 5. Our rated clips and fitting the softening setting (temperature)
 
 **Getting the clips:**
-- On the annotation site, an admin opens **Admin → Downloads → "Download training data (.zip)"**.
+- On the annotation site, anyone signed in opens **Results → "Download rated clips + training table (.zip)"**.
 - The zip contains:
   - `clips/`: every kept, rated clip as 16 kHz mono WAV (audio only)
   - `debate_table.csv`: in `tyler/data.py`'s format (`path, actor, intended, p_ANG..p_SAD`, plus `debate_id`, `n_valid_raters`, `edited`)
