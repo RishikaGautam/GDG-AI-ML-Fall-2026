@@ -57,6 +57,9 @@ def test_admin_only_routes(hosted):
     client_for, _, _ = hosted
     assert client_for("Rae").get("/api/admin/people").status_code == 403
     assert client_for("Rae").get("/api/export/labels.csv").status_code == 403
+    # training zip is open to anyone signed in (409 = nothing rated yet), not to strangers
+    assert client_for("Rae").get("/api/export/training_data.zip").status_code == 409
+    assert client_for().get("/api/export/training_data.zip").status_code == 401
     people = client_for("Admin").get("/api/admin/people").json()
     assert {p["name"] for p in people} == {"Admin", "Rae", "Sam", "Kai"}
     assert all("code_hash" not in p for p in people)
@@ -317,12 +320,11 @@ def test_training_zip(hosted, data_dir):
     rae, ids, dec = setup_sent(client_for, data_dir)
     rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": dec})
     url = "/api/export/training_data.zip"
-    assert rae.get(url).status_code == 403
-    assert adm.get(url).status_code == 409  # nothing rated yet
+    assert rae.get(url).status_code == 409  # open to raters too; nothing rated yet
     mine = [r[0] for r in rows(client_for) if r[1] == "A03"][:2]
     for cid in mine:
         submit(client_for("Sam"), "A03", cid)
-    r = adm.get(url)
+    r = rae.get(url)
     assert r.status_code == 200
     z = zipfile.ZipFile(io.BytesIO(r.content))
     table = list(csv.DictReader(io.StringIO(z.read("debate_table.csv").decode())))

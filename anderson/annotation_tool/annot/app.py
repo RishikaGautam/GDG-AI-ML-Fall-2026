@@ -299,7 +299,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rows = [row for row, _ in aggregate.label_rows(conn)]
         return csv_response(aggregate.to_csv(rows, aggregate.LABEL_HEADERS), "labels.csv")
 
-    @app.get("/api/export/training_data.zip", dependencies=admin)
+    @app.get("/api/export/training_data.zip")  # anyone signed in (global guard)
     def export_training(conn=Depends(get_conn)):
         path, n = training.build_zip(conn, settings.data_dir)
         done = BackgroundTask(lambda: Path(path).unlink(missing_ok=True))

@@ -4,7 +4,8 @@ An admin adds a person; the site generates a code like "maple-otter-river-42", s
 The person signs in with it (or a one-click link /#/login?code=...), which sets an HttpOnly
 session cookie. Every /api request is then checked against that session:
   * any annotator_id in the query string or JSON body must be the signed-in person
-  * /api/admin/*, /api/export/*, /api/import-clips need role 'admin' (or X-Admin-Token)
+  * /api/admin/*, /api/export/* (except the training zip), /api/import-clips need role 'admin'
+    (or X-Admin-Token)
 Only a SHA-256 of each code and session token is stored.
 """
 import hashlib
@@ -23,6 +24,7 @@ COOKIE = "dl_session"
 SESSION_DAYS = 60
 PUBLIC_PATHS = {"/api/health", "/api/meta", "/api/login", "/api/logout", "/api/me"}
 ADMIN_PREFIXES = ("/api/admin/", "/api/export/", "/api/import-clips")
+OPEN_TO_ALL = ("/api/export/training_data.zip",)  # rated clips: anyone signed in
 MAX_FAILURES, FAILURE_WINDOW = 10, 600  # per client IP
 
 WORDS = (
@@ -166,7 +168,7 @@ def make_guard(settings):
         if user is None:
             raise HTTPException(401, "Please sign in again.")
         request.state.user = user
-        if path.startswith(ADMIN_PREFIXES) and user.role != "admin":
+        if path.startswith(ADMIN_PREFIXES) and path not in OPEN_TO_ALL and user.role != "admin":
             raise HTTPException(403, "Admins only.")
         claimed = [request.query_params.get("annotator_id")]
         if request.method in ("POST", "PUT", "PATCH") and \

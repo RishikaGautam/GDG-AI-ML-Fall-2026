@@ -40,8 +40,15 @@ export default function Results() {
     return () => clearInterval(id);
   }, [load]);
 
+  const [zipping, setZipping] = useState(false);
   async function download() {
     try { await downloadExport("/api/results.csv", "results.csv"); setError(""); } catch (e) { setError(e.message); }
+  }
+  async function downloadClips() {
+    setZipping(true);
+    try { await downloadExport("/api/export/training_data.zip", "debatelens_training_data.zip"); setError(""); }
+    catch (e) { setError(e.message); }
+    finally { setZipping(false); }
   }
   function play(id) {
     const a = audio.current;
@@ -68,6 +75,9 @@ export default function Results() {
           <>
             <div className="row">
               <button className="btn primary" onClick={download}>Download results.csv</button>
+              <button className="btn" disabled={zipping} onClick={downloadClips}>
+                {zipping ? "Preparing…" : "Download rated clips + training table (.zip)"}
+              </button>
               <span className="muted">{rated} of {total} clips rated</span>
             </div>
             {data.debates.length === 0 && <div className="empty">No clips yet.</div>}
