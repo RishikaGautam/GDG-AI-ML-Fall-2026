@@ -2,7 +2,7 @@
 
 Input: a CSV with `path` (WAV, 16 kHz mono PCM) and human soft labels `p_ANG..p_SAD`, e.g. the table in
 the annotation site's training download. Picks the T that minimizes cross-entropy to the human labels,
-then prints it and fit quality per debate (leave-one-debate-out if the CSV has a `debate` column).
+then prints it and fit quality per debate (leave-one-debate-out if the CSV has a `debate_id` column).
 
     python -m server.calibrate --table labels.csv --audio-dir clips_root
 """
@@ -56,8 +56,9 @@ def main():
     report(Z, H, 1.0, "raw model")
     T = best_T(Z, H)
     report(Z, H, T, "fitted")
-    if rows and "debate" in rows[0]:
-        debates = np.array([r["debate"] for r in rows])
+    key = next((k for k in ("debate_id", "debate") if rows and k in rows[0]), None)
+    if key:
+        debates = np.array([r[key] for r in rows])
         for d in sorted(set(debates)):
             held = debates == d
             if held.sum() >= 5 and (~held).sum() >= 5:
