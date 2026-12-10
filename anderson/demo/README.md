@@ -28,6 +28,13 @@ proxied to :8100). `node web/mock-server.mjs` is a no-model stand-in for the API
 | `tyler` + `DEMO_CKPT=path/best.pt` | Tyler's WavLM checkpoint from `tyler/train.py`. Needs `pip install torch transformers`. |
 | `fake` | Loudness only, for UI work. The UI shows a FAKE badge. |
 
+The raw emotion2vec+ is near 100% sure on most windows, so scores are softened with a temperature
+(`DEFAULT_T = 8` in `server/scorers.py`, override with `DEMO_TEMPERATURE`). Refit it as more clips get
+rated: download the training table from the annotation site, then
+`python -m server.calibrate --table <table.csv> --audio-dir <unzipped folder>`.
+On our 97 rated clips (Dec 10) its top emotion matched the raters' majority 53% of the time
+(always answering Neutral: 47%); it under-calls Disgusted and Afraid.
+
 Windows quieter than `DEMO_SILENCE_DB` (default −45 dBFS) are marked silent and don't count as Neutral.
 
 ## API

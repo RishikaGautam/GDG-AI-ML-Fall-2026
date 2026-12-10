@@ -49,3 +49,10 @@ def test_bad_body(client):
 def test_emotion2vec_probs():
     p = Emotion2Vec().score(np.frombuffer(pcm(3), dtype="<f4"))
     assert set(p) == set(EMOTIONS) and abs(sum(p.values()) - 1) < 1e-5
+
+
+@pytest.mark.skipif(not (MODELS / "emotion2vec_plus_base.onnx").exists(), reason="model not downloaded")
+def test_temperature_softens():
+    wav = np.frombuffer(pcm(3), dtype="<f4")
+    sharp, soft = Emotion2Vec(temperature=1.0).score(wav), Emotion2Vec(temperature=8.0).score(wav)
+    assert max(soft.values()) < max(sharp.values())

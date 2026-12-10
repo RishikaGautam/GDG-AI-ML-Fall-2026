@@ -14,6 +14,18 @@ MODELS = Path(__file__).resolve().parent.parent / "models"
 E2V_MAP = {"angry": "ANG", "disgusted": "DIS", "fearful": "FEA", "happy": "HAP", "neutral": "NEU", "sad": "SAD"}
 
 
+# Softens the raw model, which is near 100% sure on most windows. On our 97 human-rated clips
+# (Dec 10, `python -m server.calibrate`) the best fit was T=12, but that flattens every clip to
+# ~10%+ per emotion; T=8 fits almost as well (CE 1.59 vs 1.53) and keeps clips distinct.
+# A per-emotion bias was also tried and overfit (17% agreement on held-out debates).
+DEFAULT_T = 8.0
+
+
+def softmax(z: np.ndarray) -> np.ndarray:
+    p = np.exp(z - z.max())
+    return p / p.sum()
+
+
 def standardize(x: np.ndarray) -> np.ndarray:
     return (x - x.mean()) / (x.std() + 1e-5)
 
@@ -21,10 +33,9 @@ def standardize(x: np.ndarray) -> np.ndarray:
 class Emotion2Vec:
     """emotion2vec+ base, ONNX export: backbone -> mean pool -> linear head."""
 
-    name = "emotion2vec+ base (pretrained, not trained on our data)"
     fake = False
 
-    def __init__(self, model_dir: Path = MODELS):
+    def __init__(self, model_dir: Path = MODELS, temperature: float | None = None):
         import onnxruntime as ort
 
         onnx = model_dir / "emotion2vec_plus_base.onnx"
@@ -36,14 +47,18 @@ class Emotion2Vec:
         self.keep = [(i, E2V_MAP[l]) for i, l in enumerate(head["labels"]) if l in E2V_MAP]
         self.sess = ort.InferenceSession(str(onnx), providers=["CPUExecutionProvider"])
         self.input = self.sess.get_inputs()[0].name
+        self.T = temperature or float(os.environ.get("DEMO_TEMPERATURE", DEFAULT_T))
+        self.name = f"emotion2vec+ base (pretrained, softened T={self.T:g})"
+
+    def logits(self, wav: np.ndarray) -> np.ndarray:
+        """Logits for EMOTIONS, in order."""
+        feats = self.sess.run(None, {self.input: standardize(wav)[None].astype(np.float32)})[0]
+        z = self.W @ feats[0].mean(axis=0) + self.b
+        kept = {code: z[i] for i, code in self.keep}
+        return np.array([kept[e] for e in EMOTIONS])
 
     def score(self, wav: np.ndarray) -> dict:
-        feats = self.sess.run(None, {self.input: standardize(wav)[None].astype(np.float32)})[0]
-        logits = self.W @ feats[0].mean(axis=0) + self.b
-        p = np.exp(logits - logits.max())
-        kept = {code: float(p[i]) for i, code in self.keep}
-        total = sum(kept.values())
-        return {e: kept[e] / total for e in EMOTIONS}
+        return dict(zip(EMOTIONS, softmax(self.logits(wav) / self.T).tolist()))
 
 
 class TylerCheckpoint:
