@@ -1,0 +1,25 @@
+# Put the checkpoint at anderson/demo/models/best.pt (models/ is gitignored), then:
+#   docker compose up --build -d      ->  http://localhost:8100
+services:
+  demo:
+    build:
+      context: ../..
+      dockerfile: anderson/demo/Dockerfile
+    image: debatelens-demo
+    ports:
+      - "127.0.0.1:8100:8100"   # this computer only; the mic works on localhost without HTTPS
+    volumes:
+      - ./models/best.pt:/models/best.pt:ro
+    environment:
+      DEMO_TEMPERATURE: "0.75"  # fitted on our held-out rated clips (SPEC.md section 5)
+    restart: unless-stopped
+
+  # Public HTTPS link (optional): docker compose --profile public up -d
+  # then `docker compose logs tunnel | grep trycloudflare` for the address. It changes on every restart.
+  # Anyone with the link can use the demo; the scoring runs on this computer.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["public"]
+    command: tunnel --no-autoupdate --url http://demo:8100
+    depends_on: [demo]
+    restart: unless-stopped

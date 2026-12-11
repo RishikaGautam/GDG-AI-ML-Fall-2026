@@ -10,6 +10,17 @@ import Analysis from "./Analysis.jsx";
 const route = () => location.hash.replace(/^#/, "") || "/";
 const go = (path) => { location.hash = path; };
 
+/** Which scorer the backend loaded: green = a real model, amber = fake scorer, red = unreachable. */
+function ModelStatus({ info, error }) {
+  const state = error ? "down" : !info ? "wait" : info.fake ? "fake" : "ok";
+  const label = error ? "Server offline" : !info ? "Connecting…" : info.model.replace(/\s*\(.*\)$/, "");
+  return (
+    <span className={`model-status ${state}`} title={info?.model ?? error ?? ""}>
+      <i /> {label}
+    </span>
+  );
+}
+
 export default function App() {
   const [path, setPath] = useState(route);
   const [info, setInfo] = useState(null);
@@ -47,8 +58,9 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <a href="#/" className="brand">{TITLE}</a>
+        <a href="#/" className="brand"><img src="/gdg-logo.png" alt="GDG" className="brand-logo" />{TITLE}</a>
         {info?.fake && <span className="badge-fake">FAKE SCORER</span>}
+        <ModelStatus info={info} error={infoError} />
         <nav>
           {debate && <a href="#/debate" className={path === "/debate" ? "active" : ""}>Debate</a>}
           {debate?.turns.length > 0 && <a href="#/analysis" className={path === "/analysis" ? "active" : ""}>Analysis</a>}
@@ -56,6 +68,7 @@ export default function App() {
       </header>
       {infoError && <div className="banner error">Can't reach the scoring server ({infoError}). Is the backend running on port 8100?</div>}
       <main>{page}</main>
+      <footer className="site-footer">Model by Tyler</footer>
     </div>
   );
 }

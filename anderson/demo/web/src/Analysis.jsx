@@ -23,7 +23,7 @@ function SpeakerCard({ side, s }) {
   return (
     <section className="card speaker">
       <h2 style={{ color: SIDE_COLOR[side] }}>{s.name}</h2>
-      <p className="muted">{s.turns} turns · {clock(s.time)} speaking</p>
+      <p className="muted">{s.turns} {s.turns === 1 ? "turn" : "turns"} · {clock(s.time)} speaking</p>
       <div ref={ref} className="field-box">
         {w > 0 && <EmotionBubbles mix={s.mix} size={Math.min(w, 380)} />}
       </div>

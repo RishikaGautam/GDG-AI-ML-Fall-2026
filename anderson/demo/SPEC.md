@@ -71,6 +71,26 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 - Frontend work: keep the server running and use `cd web && npm run dev` (http://localhost:5173, hot reload). `node web/mock-server.mjs` is a stand-in API that needs no model.
 - Tests: `.venv/bin/pip install pytest httpx && .venv/bin/python -m pytest -q tests`.
 
+### Or run it in Docker (our model, CPU)
+```bash
+cd anderson/demo
+mkdir -p models && cp /path/to/runs/debate_ft/best.pt models/best.pt   # models/ is gitignored
+docker compose up --build -d      # first build ~5–10 min; then open http://localhost:8100
+docker compose logs -f            # watch it start; `docker compose down` to stop
+```
+- The image builds the web app, installs CPU-only torch, and downloads WavLM's base weights at build time, so it runs offline.
+- The checkpoint is mounted, not baked in: replace `models/best.pt` and run `docker compose restart`.
+- It listens on `127.0.0.1:8100` only. The mic works because the browser sees `localhost`.
+- `DEMO_TEMPERATURE` is set in `docker-compose.yml` (0.75, fitted on our held-out clips).
+- CPU only: Docker on a Mac can't use the Apple GPU. Measured in the container: about 0.4 s per 3 s window.
+
+**Public link for other people:** `docker compose --profile public up -d` also starts a Cloudflare quick tunnel.
+Get the address with `docker compose logs tunnel | grep trycloudflare` (an `https://….trycloudflare.com` URL; the mic works because it's HTTPS).
+- The scoring still runs on the computer running Docker: the link works only while it's on, and the address changes on each restart.
+- Anyone with the link can use it. It serves only the demo and the model, never the team's rated clips.
+- Round trip through the tunnel was ~0.8 s per window; live mode skips a tick when a request is still running, so remote mics may update less often. Uploads are unaffected.
+- Stop the public link only: `docker compose stop tunnel`.
+
 ## 4. Swap the placeholder for our model
 
 Each model is a small "scorer" class in `server/scorers.py` with `logits(wav)` and `score(wav)`. The
@@ -91,7 +111,7 @@ Steps:
    ```bash
    DEMO_SCORER=tyler DEMO_CKPT=/path/to/runs/wavlm_base/best.pt .venv/bin/python -m server
    ```
-3. Check that the home page footer, or `curl localhost:8100/api/info`, says `Tyler's microsoft/wavlm-base-plus (CREMA-D, T=…)`.
+3. Check that the home page footer, or `curl localhost:8100/api/info`, says `GDG's microsoft/wavlm-base-plus (CREMA-D + debate clips, T=…)` (`CREMA-D` alone for a checkpoint that wasn't fine-tuned).
 
 What the checkpoint needs: it must be the file `train.py` saves, with `state_dict` and `meta` containing
 `encoder`, `emotions` (the same 6 codes, any order; they are reordered automatically), `normalize`,
@@ -145,6 +165,7 @@ anderson/demo/
   server/scorers.py     emotion2vec (placeholder), tyler (our model), fake; temperature
   server/calibrate.py   fit temperature on human-rated clips
   server/fetch_model.py download placeholder model (checksum checked)
+  Dockerfile, docker-compose.yml   our model in a CPU container (section 3)
   tests/                backend tests
   web/src/              React app: Home, Setup, Debate, Analysis, EmotionBubbles, analysis.js, audio.js, content.js
   web/mock-server.mjs   stand-in API for frontend work

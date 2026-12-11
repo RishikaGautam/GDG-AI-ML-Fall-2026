@@ -5,7 +5,7 @@ import { cumulativeMix, emaMix, dominant, overallMix, turnsOf } from "./analysis
 import { SIDE_COLOR, other } from "./emotions.js";
 import { clock } from "./format.js";
 import EmotionBubbles from "./EmotionBubbles.jsx";
-import { EmotionChip, LevelMeter, StackBar, useWidth } from "./ui.jsx";
+import { AudioDropzone, EmotionChip, LiveWaveform, MicIcon, StackBar, useWidth } from "./ui.jsx";
 
 const noLevel = () => 0;
 
@@ -99,10 +99,7 @@ export default function Debate({ debate, setDebate, info }) {
     commit(windowsRef.current, dur);
   }
 
-  async function onFile(e) {
-    const file = e.target.files[0];
-    e.target.value = "";
-    if (!file) return;
+  async function onFile(file) {
     begin("file", file.name);
     setPhase("scoring");
     try {
@@ -203,19 +200,28 @@ export default function Debate({ debate, setDebate, info }) {
           <section className="card controls">
             {phase === "idle" && (
               <>
-                <button className="btn primary big" onClick={startMic}>Record live (mic)</button>
-                <label className="btn big">
-                  Upload audio file
-                  <input type="file" accept="audio/*,.mp3,.wav,.m4a,.webm" onChange={onFile} hidden />
-                </label>
+                <div className="recorder">
+                  <button className="mic-btn" onClick={startMic} aria-label={`Record ${debate[speaker]} live`}>
+                    <MicIcon width={30} height={30} />
+                  </button>
+                  <span className="rec-time idle">0:00</span>
+                  <span className="muted small">Record {debate[speaker]} live</span>
+                </div>
+                <div className="or"><span>or</span></div>
+                <AudioDropzone onFile={onFile} />
                 {debate.turns.length > 0 && <a className="btn ghost" href="#/analysis">End debate → analysis</a>}
               </>
             )}
             {phase === "recording" && (
               <>
-                <div className="rec"><i className="rec-dot" /> Recording <b>{clock(elapsed)}</b></div>
-                <LevelMeter getLevel={micRef.current?.level ?? noLevel} />
-                <button className="btn danger big" onClick={stopMic}>Stop</button>
+                <div className="recorder live">
+                  <button className="mic-btn stop" onClick={stopMic} aria-label="Stop recording">
+                    <i className="stop-square" />
+                  </button>
+                  <span className="rec-time"><i className="rec-dot" /> {clock(elapsed)}</span>
+                  <LiveWaveform getLevel={micRef.current?.level ?? noLevel} />
+                  <span className="muted small">Listening · {windows.length} windows scored</span>
+                </div>
               </>
             )}
             {phase === "scoring" && <div className="loading"><i className="spinner" /> Scoring audio…</div>}

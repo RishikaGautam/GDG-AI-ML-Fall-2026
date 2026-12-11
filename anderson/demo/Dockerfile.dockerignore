@@ -1,0 +1,11 @@
+# Build context is the repo root; send only what the Dockerfile copies.
+**
+!tyler/model.py
+!tyler/data.py
+!tyler/infer.py
+!anderson/demo/server/**
+!anderson/demo/web/**
+anderson/demo/web/node_modules
+anderson/demo/web/dist
+**/__pycache__
+**/.DS_Store

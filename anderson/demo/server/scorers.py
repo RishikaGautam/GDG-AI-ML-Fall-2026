@@ -1,4 +1,5 @@
 """Emotion scorers: 16 kHz mono float32 window in, {ANG..SAD: prob} out."""
+import ast
 import json
 import os
 import sys
@@ -80,7 +81,10 @@ class TylerCheckpoint:
         self.order = [self.meta["emotions"].index(e) for e in EMOTIONS]
         env_T = os.environ.get("DEMO_TEMPERATURE")
         self.T = temperature or (float(env_T) if env_T else self.meta.get("temperature", 1.0))
-        self.name = f"Tyler's {self.meta['encoder']} (CREMA-D, T={self.T:.2g})"
+        args = self.meta.get("args", {})
+        args = args if isinstance(args, dict) else ({} if not args else ast.literal_eval(args))
+        trained_on = "CREMA-D + debate clips" if args.get("init_ckpt") else "CREMA-D"
+        self.name = f"GDG's {self.meta['encoder']} ({trained_on}, T={self.T:.2g})"
 
     def logits(self, wav: np.ndarray) -> np.ndarray:
         """Logits for EMOTIONS, in order."""

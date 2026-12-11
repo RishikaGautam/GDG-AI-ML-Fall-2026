@@ -14,4 +14,6 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 With our trained checkpoint: `DEMO_SCORER=tyler DEMO_CKPT=path/best.pt .venv/bin/python -m server`
 (after `pip install -r ../../tyler/requirements.txt`).
 
+In Docker: put the checkpoint at `models/best.pt`, then `docker compose up --build -d`.
+
 **Full spec**: screens, audio flow, API, model swap, calibration, where to get the rated clips: [SPEC.md](SPEC.md).
