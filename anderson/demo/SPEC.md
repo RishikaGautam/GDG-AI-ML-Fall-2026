@@ -91,6 +91,12 @@ Get the address with `docker compose logs tunnel | grep trycloudflare` (an `http
 - Round trip through the tunnel was ~0.8 s per window; live mode skips a tick when a request is still running, so remote mics may update less often. Uploads are unaffected.
 - Stop the public link only: `docker compose stop tunnel`.
 
+**Several people at once** (measured on an M-series Mac, in Docker): one model is loaded and shared, and each person's
+debate lives in their own browser, so debates never mix. The model takes one 3 s window at a time, first come first served,
+so a long upload and live mics take turns window by window. Up to 3 live mics: every update arrives (~0.7 s each).
+5 live mics: each gets ~2 updates every 3 s. During someone's 2-minute upload, live mics still update (~0.7 s); the upload
+takes longer (~40 s instead of ~30 s). Memory stays ~0.9 GB however many people connect.
+
 ## 4. Swap the placeholder for our model
 
 Each model is a small "scorer" class in `server/scorers.py` with `logits(wav)` and `score(wav)`. The
