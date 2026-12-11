@@ -305,7 +305,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         done = BackgroundTask(lambda: Path(path).unlink(missing_ok=True))
         if n == 0:
             Path(path).unlink(missing_ok=True)
-            raise HTTPException(409, "No rated clips yet. Rate some clips first.")
+            raise HTTPException(409, "No clips yet.")
         return FileResponse(path, media_type="application/zip",
                             filename="debatelens_training_data.zip", background=done)
 

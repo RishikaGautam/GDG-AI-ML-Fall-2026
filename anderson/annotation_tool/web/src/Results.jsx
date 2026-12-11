@@ -76,7 +76,7 @@ export default function Results() {
             <div className="row">
               <button className="btn primary" onClick={download}>Download results.csv</button>
               <button className="btn" disabled={zipping} onClick={downloadClips}>
-                {zipping ? "Preparing…" : "Download rated clips + training table (.zip)"}
+                {zipping ? "Preparing…" : "Download all clips + training table (.zip)"}
               </button>
               <span className="muted">{rated} of {total} clips rated</span>
             </div>

@@ -57,7 +57,7 @@ def test_admin_only_routes(hosted):
     client_for, _, _ = hosted
     assert client_for("Rae").get("/api/admin/people").status_code == 403
     assert client_for("Rae").get("/api/export/labels.csv").status_code == 403
-    # training zip is open to anyone signed in (409 = nothing rated yet), not to strangers
+    # clips zip is open to anyone signed in (409 = no clips yet), not to strangers
     assert client_for("Rae").get("/api/export/training_data.zip").status_code == 409
     assert client_for().get("/api/export/training_data.zip").status_code == 401
     people = client_for("Admin").get("/api/admin/people").json()
@@ -320,7 +320,12 @@ def test_training_zip(hosted, data_dir):
     rae, ids, dec = setup_sent(client_for, data_dir)
     rae.post("/api/rounds/D001/clips/review", json={"annotator_id": "A02", "decisions": dec})
     url = "/api/export/training_data.zip"
-    assert rae.get(url).status_code == 409  # open to raters too; nothing rated yet
+    r = rae.get(url)  # open to raters too; all kept clips even before any rating
+    assert r.status_code == 200
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    every = list(csv.DictReader(io.StringIO(z.read("all_clips.csv").decode())))
+    assert sorted(e["clip"] for e in every) == sorted(ids) and not any(e["rated"] for e in every)
+    assert len(z.read("debate_table.csv").decode().splitlines()) == 1
     mine = [r[0] for r in rows(client_for) if r[1] == "A03"][:2]
     for cid in mine:
         submit(client_for("Sam"), "A03", cid)
@@ -333,4 +338,6 @@ def test_training_zip(hosted, data_dir):
         assert z.read(t["path"])[:4] == b"RIFF"
         assert t["actor"].startswith("D001-S") and t["intended"] == "ANG" and t["p_ANG"] == "1"
     assert "winner" not in z.read("debate_table.csv").decode()
+    every = list(csv.DictReader(io.StringIO(z.read("all_clips.csv").decode())))
+    assert len(every) == len(ids) and sorted(e["clip"] for e in every if e["rated"]) == sorted(mine)
     assert len(z.read("labels.csv").decode().splitlines()) - 1 == len(ids)

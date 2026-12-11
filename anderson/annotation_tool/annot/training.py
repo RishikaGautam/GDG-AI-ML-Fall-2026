@@ -1,4 +1,4 @@
-"""Zip of rated clips + a table in tyler/'s format (path, actor, intended, p_*). No winners."""
+"""Zip of every kept clip + a table of the rated ones in tyler/'s format (path, actor, intended, p_*). No winners."""
 import os
 import tempfile
 import zipfile
@@ -12,13 +12,18 @@ TABLE_HEADERS = (["clip", "path", "actor", "debate_id", "speech_id", "start_sec"
                  + [f"p_{e}" for e in EMOTIONS]
                  + ["mean_strength", "n_valid_raters", "agreement_flag", "edited"])
 
+ALL_HEADERS = ["clip", "path", "rated", "actor", "debate_id", "speech_id", "start_sec", "end_sec",
+               "duration_sec", "intended"]
+
 README = """DebateLens training data
 ========================
 debate_table.csv  one row per rated clip, in the format Tyler's data.py reads
+all_clips.csv     one row per clip in clips/, rated or not (rated=yes if it has an emotion)
 labels.csv        raters' combined answers for every kept clip, before any team edits
-clips/            the audio: 16 kHz mono WAV
+clips/            the audio for every kept clip: 16 kHz mono WAV
 
-{n} clips with an emotion are included. {missing} rated clip(s) were left out because their audio was missing.
+{total} clips are included; {n} of them are rated and in debate_table.csv.
+{missing} clip(s) were left out because their audio was missing.
 
 How to use
 - Run your script from inside this folder, because paths in the table start with clips/.
@@ -36,17 +41,16 @@ Please don't share the audio outside the team.
 
 
 def build_zip(conn, data_dir: Path) -> tuple[str, int]:
-    """Write the zip to a temp file (not memory: small droplet). Caller deletes it."""
+    """Returns (path, number of clips). Write the zip to a temp file (not memory: small droplet). Caller deletes it."""
     labels = [row for row, _ in aggregate.label_rows(conn)]
     clips = {r["clip_id"]: r for r in conn.execute("SELECT * FROM clips")}
     fd, name = tempfile.mkstemp(suffix=".zip", prefix="training-")
     os.close(fd)
     try:
-        table, missing = [], 0
+        table, every, missing = [], [], 0
         with zipfile.ZipFile(name, "w", zipfile.ZIP_STORED) as z:
             for row in results.effective_clips(conn):
-                probs = results.final_probs(row)
-                if row["removed"] or probs is None:
+                if row["removed"]:
                     continue
                 c = clips[row["clip_id"]]
                 try:
@@ -58,15 +62,24 @@ def build_zip(conn, data_dir: Path) -> tuple[str, int]:
                     continue
                 path = f"clips/{row['clip_id']}.wav"
                 z.write(src, path)
+                probs = results.final_probs(row)
+                every.append({"clip": row["clip_id"], "path": path, "rated": "yes" if probs else "",
+                              "actor": c["speaker_id"], "debate_id": c["debate_id"],
+                              "speech_id": c["speech_id"], "start_sec": c["start_sec"],
+                              "end_sec": c["end_sec"], "duration_sec": c["duration_sec"],
+                              "intended": row["final_emotion"] if probs else ""})
+                if probs is None:
+                    continue
                 table.append({**row, **{f"p_{e}": v for e, v in probs.items()}, "clip": row["clip_id"], "path": path, "actor": c["speaker_id"],
                               "debate_id": c["debate_id"], "speech_id": c["speech_id"],
                               "start_sec": c["start_sec"], "end_sec": c["end_sec"],
                               "intended": row["final_emotion"], "mean_strength": row["final_strength"],
                               "edited": "yes" if row["edited"] else ""})
+            z.writestr("all_clips.csv", aggregate.to_csv(every, ALL_HEADERS))
             z.writestr("debate_table.csv", aggregate.to_csv(table, TABLE_HEADERS))
             z.writestr("labels.csv", aggregate.to_csv(labels, aggregate.LABEL_HEADERS))
-            z.writestr("README.txt", README.format(n=len(table), missing=missing))
-        return name, len(table)
+            z.writestr("README.txt", README.format(n=len(table), total=len(every), missing=missing))
+        return name, len(every)
     except BaseException:
         Path(name).unlink(missing_ok=True)
         raise
