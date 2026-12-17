@@ -1,0 +1,22 @@
+# Audio, video and model weights stay out of git (weights go in GitHub Releases)
+*.wav
+*.mp3
+*.mp4
+*.m4a
+*.flac
+*.pt
+*.pth
+*.zip
+
+# Local environments and worktrees
+.venv*/
+venv/
+.worktrees/
+node_modules/
+__pycache__/
+
+# Local analysis outputs from recordings
+debate_scored.csv
+debate_segments*.csv
+
+.DS_Store
