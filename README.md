@@ -83,7 +83,6 @@ Put the checkpoint at `anderson/demo/models/best.pt`, then run `docker compose u
 ## Team
 
 GDG Collab AI/ML, Fall 2026 cohort:
-- **Rishika Gautam:** repository owner
 - **Anderson Liu:** recording pipeline, annotation tool, live demo
 - **Tyler Ly:** emotion model (training, debate fine-tuning, evaluation, diarization)
 - **Krisha Singhal:** audio model research
