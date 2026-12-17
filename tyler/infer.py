@@ -67,7 +67,12 @@ def main():
     ap.add_argument("--batch_size", type=int, default=16)
     args = ap.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        device = torch.device("mps")  # Apple GPU
+    else:
+        device = torch.device("cpu")
     model, meta = load_model(args.ckpt, device)
     emotions = meta["emotions"]
     T = args.temperature or meta.get("temperature", 1.0)

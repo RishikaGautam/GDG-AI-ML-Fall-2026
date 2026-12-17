@@ -70,11 +70,18 @@ def warmup_cosine(opt, total_steps, warmup_frac=0.1):
 def compute_metrics(logits, targets, intended, temperature=1.0):
     logp = F.log_softmax(logits / temperature, dim=-1)
     pred = logp.argmax(-1)
+    # Counts as a match if the model picks any of the raters' top labels, so a 1-1 tie
+    # (common with 2-3 raters) isn't silently broken toward whichever emotion comes first.
+    hit = targets.gather(1, pred[:, None]).squeeze(1) >= targets.max(-1).values - 1e-6
     out = {
         "kl": F.kl_div(logp, targets, reduction="batchmean").item(),
-        "acc_vs_crowd": (pred == targets.argmax(-1)).float().mean().item(),
+        "acc_vs_crowd": hit.float().mean().item(),
     }
     m = intended >= 0
+    if not m.any():  # e.g. debate clips: no acted "intended" emotion to compare with
+        out.update(acc_vs_intended=float("nan"), uar_vs_intended=float("nan"),
+                   macro_f1_vs_intended=float("nan"))
+        return out
     p, y = pred[m], intended[m]
     recalls, f1s = [], []
     for c in range(len(EMOTIONS)):
@@ -181,9 +188,13 @@ def train_phase(name, model, epochs, param_groups, loaders, device, amp_dtype,
 # --------------------------------------------------------------------------- main
 def parse_args():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--votes", required=True, help="output of crema_votes.py")
+    ap.add_argument("--votes", required=True, help="output of crema_votes.py or build_debate_table.py")
     ap.add_argument("--out", default="runs/wavlm_base")
     ap.add_argument("--encoder", default="microsoft/wavlm-base-plus")
+    ap.add_argument("--init_ckpt", default=None,
+                    help="start from this checkpoint (e.g. the CREMA-D best.pt); its encoder is used")
+    ap.add_argument("--ignore_split_col", action="store_true",
+                    help="re-split by actor even if the table has a `split` column")
     ap.add_argument("--epochs_frozen", type=int, default=8)
     ap.add_argument("--epochs_finetune", type=int, default=12)
     ap.add_argument("--unfreeze_layers", type=int, default=4)
@@ -211,11 +222,22 @@ def main():
     print(f"device={device} amp={amp_dtype}")
 
     table = pd.read_csv(args.votes, dtype={"actor": str})
-    table = actor_split(table, args.val_frac, args.test_frac, args.seed)
+    if "split" in table.columns and not args.ignore_split_col:
+        print("Using the table's own `split` column")
+        if (table["split"] == "val").sum() == 0:
+            raise SystemExit("The table's `split` column has no 'val' rows; train.py needs a val split.")
+    else:
+        table = actor_split(table, args.val_frac, args.test_frac, args.seed)
     table.to_csv(os.path.join(args.out, "splits.csv"), index=False)
     for s in ("train", "val", "test"):
         sub = table[table.split == s]
         print(f"{s}: {len(sub)} clips, {sub.actor.nunique()} actors")
+
+    init = None
+    if args.init_ckpt:
+        init = torch.load(args.init_ckpt, map_location="cpu", weights_only=False)
+        args.encoder = init["meta"]["encoder"]
+        print(f"Starting from {args.init_ckpt} (encoder {args.encoder})")
 
     fe = AutoFeatureExtractor.from_pretrained(args.encoder)
     normalize = bool(getattr(fe, "do_normalize", True))
@@ -232,7 +254,10 @@ def main():
                              collate_fn=collate_pad, pin_memory=device.type == "cuda")
                for k, v in ds.items()}
 
-    model = SSLEmotionModel(args.encoder, num_classes=len(EMOTIONS), use_attention_mask=use_mask).to(device)
+    model = SSLEmotionModel(args.encoder, num_classes=len(EMOTIONS), use_attention_mask=use_mask)
+    if init is not None:
+        model.load_state_dict(init["state_dict"])
+    model = model.to(device)
     meta = {"encoder": args.encoder, "emotions": EMOTIONS, "normalize": normalize,
             "use_attention_mask": use_mask, "temperature": 1.0, "args": vars(args)}
     ckpt_path = os.path.join(args.out, "best.pt")
@@ -245,8 +270,10 @@ def main():
                        loaders, device, amp_dtype, best, ckpt_path, meta, args.patience)
 
     # Phase 2: fine-tune top layers, starting from the best phase-1 weights
+    # (or straight from --init_ckpt when phase 1 was skipped).
     if args.epochs_finetune > 0 and args.unfreeze_layers > 0:
-        model.load_state_dict(torch.load(ckpt_path, map_location=device, weights_only=False)["state_dict"])
+        if args.epochs_frozen > 0 or init is None:
+            model.load_state_dict(torch.load(ckpt_path, map_location=device, weights_only=False)["state_dict"])
         model.unfreeze_top_layers(args.unfreeze_layers)
         enc_params = [p for n, p in model.named_parameters() if n.startswith("encoder.") and p.requires_grad]
         print(f"Fine-tuning {sum(p.numel() for p in enc_params) / 1e6:.1f}M encoder params")
@@ -262,15 +289,17 @@ def main():
     meta["temperature"] = T
     save_ckpt(ckpt_path, model, meta)
 
-    test = collect(model, loaders["test"], device, amp_dtype)
-    results = {"best_val": best, "temperature": T,
-               "test_T1": compute_metrics(*test, temperature=1.0),
-               "test_calibrated": compute_metrics(*test, temperature=T)}
+    results = {"best_val": best, "temperature": T}
+    if len(ds["test"]):
+        test = collect(model, loaders["test"], device, amp_dtype)
+        results["test_T1"] = compute_metrics(*test, temperature=1.0)
+        results["test_calibrated"] = compute_metrics(*test, temperature=T)
+    else:
+        print("No test split; skipping test metrics.")
     with open(os.path.join(args.out, "metrics.json"), "w") as f:
         json.dump(results, f, indent=2)
     print(json.dumps(results, indent=2))
-    print(f"Saved {ckpt_path} (temperature={T:.2f}). Note: this T is fitted on CREMA-D; "
-          f"refit it on labelled debate segments before trusting debate probabilities.")
+    print(f"Saved {ckpt_path} (temperature={T:.2f}, fitted on this run's val split).")
 
 
 if __name__ == "__main__":

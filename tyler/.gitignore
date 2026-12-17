@@ -12,6 +12,10 @@ runs/
 *.pth
 *.ckpt
 
+# Generated tables and local recordings
+debate_votes.csv
+debates/
+
 # Inference outputs
 segments_scored.csv
 windows.csv
