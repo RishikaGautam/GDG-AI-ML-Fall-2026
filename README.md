@@ -86,4 +86,5 @@ GDG Collab AI/ML, Fall 2026 cohort:
 - **Rishika Gautam:** repository owner
 - **Anderson Liu:** recording pipeline, annotation tool, live demo
 - **Tyler Ly:** emotion model (training, debate fine-tuning, evaluation, diarization)
+- **Krisha Singhal:** audio model research
 - **Shorya Jain and Rishab Narayana:** audio feature extraction
